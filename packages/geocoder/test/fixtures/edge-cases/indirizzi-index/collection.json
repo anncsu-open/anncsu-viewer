@@ -1,0 +1,79 @@
+{
+  "type": "Collection",
+  "stac_version": "1.1.0",
+  "stac_extensions": [
+    "https://raw.githubusercontent.com/anncsu-open/anncsu-viewer/main/geocoding/address-index/v0.1.0/schema.json",
+    "https://stac-extensions.github.io/file/v2.1.0/schema.json",
+    "https://stac-extensions.github.io/table/v1.2.0/schema.json"
+  ],
+  "id": "indirizzi-index",
+  "description": "Test fixture: same-name streets that their ranges cannot tell apart, and suffixes of digits.",
+  "license": "CC-BY-4.0",
+  "extent": {
+    "spatial": {
+      "bbox": [
+        [
+          8.341,
+          42.5059055,
+          13.2763685,
+          44.1681944
+        ]
+      ]
+    },
+    "temporal": {
+      "interval": [
+        [
+          "2026-11-02T00:00:00Z",
+          null
+        ]
+      ]
+    }
+  },
+  "version": "2026-11-02",
+  "address_index:normalization": "anncsu-odonimo/1",
+  "address_index:place_column": "codice_istat",
+  "assets": {
+    "streets": {
+      "href": "./2026-11-02/vie.parquet",
+      "type": "application/vnd.apache.parquet",
+      "roles": [
+        "data",
+        "address-streets"
+      ],
+      "file:size": 4917,
+      "file:checksum": "1220bfb158af9271f13f8251f6883ce56e7e41cfc9fea00c1641369a8e58f9a3d9c2",
+      "table:row_count": 5,
+      "address_index:sort": [
+        "codice_istat",
+        "name_norm",
+        "street_id"
+      ],
+      "address_index:row_groups": 1,
+      "address_index:row_group_rows": 64,
+      "address_index:footer_metadata_bytes": 3021
+    },
+    "access-points": {
+      "href": "./2026-11-02/civici.parquet",
+      "type": "application/vnd.apache.parquet",
+      "roles": [
+        "data",
+        "address-points"
+      ],
+      "file:size": 3451,
+      "file:checksum": "1220e0cb52a0bdd339dee9c5e269d77c776f55f13596af016ca63eadded3cbb23898",
+      "table:row_count": 14,
+      "address_index:sort": [
+        "codice_istat",
+        "street_id",
+        "number",
+        "suffix",
+        "specificita",
+        "id"
+      ],
+      "address_index:row_groups": 1,
+      "address_index:row_group_rows": 256,
+      "address_index:footer_metadata_bytes": 2084
+    }
+  },
+  "links": []
+}

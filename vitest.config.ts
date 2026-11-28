@@ -11,7 +11,7 @@ export default defineConfig({
   },
   test: {
     environment: 'happy-dom',
-    // Playwright runs these.
-    exclude: [...configDefaults.exclude, 'e2e/**'],
+    // Playwright runs the e2e tests; the packages have their own vitest config.
+    exclude: [...configDefaults.exclude, 'e2e/**', 'packages/**'],
   },
 })

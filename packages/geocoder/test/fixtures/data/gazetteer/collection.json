@@ -1,0 +1,55 @@
+{
+  "type": "Collection",
+  "stac_version": "1.1.0",
+  "stac_extensions": [
+    "https://cholmes.github.io/stac-gazetteer/gazetteer/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/file/v2.1.0/schema.json",
+    "https://stac-extensions.github.io/table/v1.2.0/schema.json"
+  ],
+  "id": "gazetteer",
+  "description": "Test fixture: the comuni of the geocoder package tests.",
+  "license": "CC-BY-4.0",
+  "extent": {
+    "spatial": {
+      "bbox": [
+        [
+          7.3410174,
+          37.5290672,
+          18.4336674,
+          46.3895074
+        ]
+      ]
+    },
+    "temporal": {
+      "interval": [
+        [
+          "2026-11-02T00:00:00Z",
+          null
+        ]
+      ]
+    }
+  },
+  "version": "2026-11-02",
+  "gazetteer:levels": [
+    3
+  ],
+  "gazetteer:normalization": "nfd-strip-marks-lower/1",
+  "gazetteer:sort": "name_norm",
+  "assets": {
+    "index": {
+      "href": "./2026-11-02/comuni.parquet",
+      "type": "application/vnd.apache.parquet",
+      "roles": [
+        "data",
+        "gazetteer-index"
+      ],
+      "file:size": 12623,
+      "file:checksum": "1220aeb7d0c7c1000ed61ba00eb8aa579de574a61e8e83e94988667afe7d37d23cbf",
+      "table:row_count": 11,
+      "gazetteer:row_groups": 3,
+      "gazetteer:row_group_rows": 4,
+      "gazetteer:footer_metadata_bytes": 6659
+    }
+  },
+  "links": []
+}

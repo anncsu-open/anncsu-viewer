@@ -1,0 +1,34 @@
+{
+  "name": "@anncsu-open/geocoder",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./gazetteer": {
+      "types": "./dist/gazetteer-entry.d.ts",
+      "default": "./dist/gazetteer-entry.js"
+    },
+    "./addresses": {
+      "types": "./dist/addresses-entry.d.ts",
+      "default": "./dist/addresses-entry.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "type-check": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "hyparquet": "^1.33.2",
+    "hyparquet-compressors": "^1.1.3"
+  }
+}
