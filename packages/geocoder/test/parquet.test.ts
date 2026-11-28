@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { openIndex, openParquetAsset, StaleIndexError, type ParquetRow } from '../src/parquet'
+import { compressors, openIndex, openParquetAsset, StaleIndexError, type ParquetRow } from '../src/parquet'
 import { loadCollection, type IndexAsset } from '../src/stac'
 import { fileFetch } from './helpers/fileFetch'
 
@@ -669,5 +669,16 @@ describe('openIndex', () => {
     controller.abort()
     await expect(counting).rejects.toBe(controller.signal.reason)
     expect(requestsTo(fetch, ADDRESSES)).toHaveLength(1)
+  })
+})
+
+describe('codecs', () => {
+  it('decodes zstd itself and leaves snappy and uncompressed pages to hyparquet', () => {
+    expect(Object.keys(compressors)).toEqual(['ZSTD'])
+  })
+
+  it('depends on hyparquet and fzstd only', () => {
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+    expect(Object.keys(pkg.dependencies).sort()).toEqual(['fzstd', 'hyparquet'])
   })
 })

@@ -4,9 +4,9 @@
 // is fetched once even when several calls ask for it at the same time, and
 // the fetch goes on while one of them still waits (see SharedRead).
 
+import { decompress as decompressZstd } from 'fzstd'
 import { parquetMetadataAsync, parquetReadObjects } from 'hyparquet'
-import type { AsyncBuffer, FileMetaData, ParquetRow, Statistics } from 'hyparquet'
-import { compressors } from 'hyparquet-compressors'
+import type { AsyncBuffer, Compressors, FileMetaData, ParquetRow, Statistics } from 'hyparquet'
 import { joinOrStart, SharedRead } from './shared.js'
 import { loadCollection, type Collection, type IndexAsset } from './stac.js'
 
@@ -16,6 +16,18 @@ export type { ParquetRow }
 
 /** A min or max of the row-group statistics: string, number, bigint, boolean, Date or bytes. */
 export type StatisticValue = NonNullable<Statistics['min_value']>
+
+/**
+ * The index files are written with zstd, and hyparquet reads snappy and
+ * uncompressed pages itself, so zstd is the only decoder added. The other
+ * codecs (gzip, brotli, lz4) are left out to keep them out of a browser
+ * bundle; a file that uses one fails to read. fzstd gets no output buffer:
+ * version 0.1.1 writes each frame from the start of a buffer it is given,
+ * which breaks a page of several frames.
+ */
+export const compressors: Compressors = {
+  ZSTD: (input) => decompressZstd(input),
+}
 
 /** The footer read when the collection does not give its length; hyparquet's default. */
 const DEFAULT_FOOTER_FETCH = 512 * 1024

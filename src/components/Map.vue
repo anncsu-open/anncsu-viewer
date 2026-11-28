@@ -186,7 +186,7 @@ onMounted(async () => {
   const defaultBounds = bounds
 
   const store = useAppStore()
-  const { query, selectedCoordinates, resetView } = storeToRefs(store)
+  const { query, selectedCoordinates, selectedBbox, resetView } = storeToRefs(store)
 
   // In comunale mode, watch for DuckDB query changes to update the map
   if (!appConfig.isNazionale) {
@@ -202,53 +202,87 @@ onMounted(async () => {
     })
   }
 
-  // Zoom to selected address with highlight
-  watch(selectedCoordinates, (coords) => {
-    // Remove previous highlight
-    if (map.getLayer('selected-address-point')) {
-      map.removeLayer('selected-address-point')
-    }
-    if (map.getSource('selected-address')) {
-      map.removeSource('selected-address')
-    }
+  // The search can answer before the map exists: the bounds wait for DuckDB
+  // or for the PMTiles header. So the watchers start once the map has
+  // loaded, and `immediate` applies what was chosen or cleared before then.
+  // By then the map shows its first view, and MapLibre takes no source
+  // before its style has loaded. The reset goes first: a selection still
+  // set after it was made later, since clearing drops the selection.
+  map.on('load', () => {
+    // Reset to default view
+    watch(
+      resetView,
+      (shouldReset) => {
+        if (shouldReset) {
+          map.fitBounds(defaultBounds, { padding: 20 })
+          store.clearResetView()
+        }
+      },
+      { immediate: true },
+    )
 
-    if (coords) {
-      map.flyTo({ center: coords, zoom: 18 })
+    // Zoom to selected address with highlight
+    watch(
+      selectedCoordinates,
+      (coords) => {
+        // Remove previous highlight
+        if (map.getLayer('selected-address-point')) {
+          map.removeLayer('selected-address-point')
+        }
+        if (map.getSource('selected-address')) {
+          map.removeSource('selected-address')
+        }
 
-      // Add highlighted orange point
-      map.addSource('selected-address', {
-        type: 'geojson',
-        data: {
-          type: 'FeatureCollection',
-          features: [
-            {
-              type: 'Feature',
-              geometry: { type: 'Point', coordinates: coords },
-              properties: {},
+        if (coords) {
+          map.flyTo({ center: coords, zoom: 18 })
+
+          // Add highlighted orange point
+          map.addSource('selected-address', {
+            type: 'geojson',
+            data: {
+              type: 'FeatureCollection',
+              features: [
+                {
+                  type: 'Feature',
+                  geometry: { type: 'Point', coordinates: coords },
+                  properties: {},
+                },
+              ],
             },
-          ],
-        },
-      })
-      map.addLayer({
-        id: 'selected-address-point',
-        source: 'selected-address',
-        type: 'circle',
-        paint: {
-          'circle-radius': 12,
-          'circle-color': '#FF6B35',
-          'circle-stroke-width': 2,
-          'circle-stroke-color': '#ffffff',
-        },
-      })
-    }
-  })
+          })
+          map.addLayer({
+            id: 'selected-address-point',
+            source: 'selected-address',
+            type: 'circle',
+            paint: {
+              'circle-radius': 12,
+              'circle-color': '#FF6B35',
+              'circle-stroke-width': 2,
+              'circle-stroke-color': '#ffffff',
+            },
+          })
+        }
+      },
+      { immediate: true },
+    )
 
-  // Reset to default view
-  watch(resetView, (shouldReset) => {
-    if (shouldReset) {
-      map.fitBounds(defaultBounds, { padding: 20 })
-      store.clearResetView()
-    }
+    // Fit to a chosen street. maxZoom keeps a street with one access point,
+    // whose bbox is a point, at the zoom used for a chosen address.
+    watch(
+      selectedBbox,
+      (bbox) => {
+        if (!bbox) return
+        const [xmin, ymin, xmax, ymax] = bbox
+        map.fitBounds(
+          [
+            [xmin, ymin],
+            [xmax, ymax],
+          ],
+          { padding: 40, maxZoom: 18 },
+        )
+      },
+      { immediate: true },
+    )
   })
 })
 </script>

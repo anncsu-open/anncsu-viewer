@@ -3,7 +3,6 @@ import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parquetMetadata, parquetReadObjects } from 'hyparquet'
-import { compressors } from 'hyparquet-compressors'
 import { describe, expect, it, vi } from 'vitest'
 import {
   classifyStreet,
@@ -19,6 +18,7 @@ import {
   type Rank,
   type Street,
 } from '../src/addresses-entry'
+import { compressors } from '../src/parquet'
 import { matchWords } from '../src/fuzzy'
 import { fileFetch, type FileFetch } from './helpers/fileFetch'
 

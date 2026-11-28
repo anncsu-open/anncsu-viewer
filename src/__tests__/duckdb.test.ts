@@ -35,7 +35,7 @@ vi.mock('@duckdb/duckdb-wasm', () => {
   }
 })
 
-import { executeQuery, executeQueryWithBuffers } from '@/services/duckdb'
+import { executeQuery } from '@/services/duckdb'
 
 describe('duckdb service', () => {
   beforeEach(() => {
@@ -57,13 +57,8 @@ describe('duckdb service', () => {
     expect(bundles.base.mainWorker).toMatch(/duckdb-browser-base\.worker/)
   })
 
-  const runs: [string, () => Promise<unknown>][] = [
-    ['executeQuery', () => executeQuery('SELECT 1')],
-    ['executeQueryWithBuffers', () => executeQueryWithBuffers('SELECT 1', [], [])],
-  ]
-
-  it.each(runs)('%s loads spatial and not h3, which no query uses', async (_, run) => {
-    await run()
+  it('loads spatial and not h3, which no query uses', async () => {
+    await executeQuery('SELECT 1')
     expect(queries.some((sql) => /LOAD spatial/i.test(sql))).toBe(true)
     expect(queries.some((sql) => /h3/i.test(sql))).toBe(false)
   })
@@ -71,8 +66,8 @@ describe('duckdb service', () => {
   // duckdb-wasm#2199: if spatial loads before the coordinate systems do,
   // reading a GeoParquet file with an OGC:CRS84 column fails with
   // "stoi: no conversion".
-  it.each(runs)('%s reads the coordinate systems before loading spatial', async (_, run) => {
-    await run()
+  it('reads the coordinate systems before loading spatial', async () => {
+    await executeQuery('SELECT 1')
     const crs = queries.findIndex((sql) => /duckdb_coordinate_systems\(\)/.test(sql))
     const spatial = queries.findIndex((sql) => /LOAD spatial/i.test(sql))
     expect(crs).toBeGreaterThanOrEqual(0)

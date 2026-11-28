@@ -2,6 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = [
 #     "duckdb==2.0.0",
+#     "jsonschema",
 #     "pyarrow",
 #     "pytest",
 # ]
@@ -20,6 +21,7 @@ import json
 from pathlib import Path
 
 import duckdb
+import jsonschema
 import pyarrow.parquet as pq
 import pytest
 
@@ -709,6 +711,57 @@ class TestCli:
         assert [r["feature_id"] for r in gazetteer] == ["057072"]
         civici = pq.read_table(tmp_path / "out/indirizzi-index/2026-11-02/civici.parquet")
         assert civici.num_rows == len(vacone)
+
+
+class TestCollectionFlag:
+    """--collection writes the STAC collections the viewer requests."""
+
+    SCHEMA = json.loads(
+        (Path(__file__).resolve().parent.parent / "geocoding" / "address-index" / "v0.1.0"
+         / "schema.json").read_text(encoding="utf-8")
+    )
+
+    def build(self, tmp_path, *flags):
+        addresses = write_addresses(tmp_path / "addresses.parquet")
+        comuni = write_comuni(tmp_path / "comuni.json")
+        main(["--input", str(addresses), "--comuni", str(comuni), "--out", str(tmp_path / "out"),
+              "--release", "2026-11-02", *flags])
+        return tmp_path / "out"
+
+    def test_off_by_default(self, tmp_path):
+        out = self.build(tmp_path)
+        assert not (out / "gazetteer/collection.json").exists()
+        assert not (out / "indirizzi-index/collection.json").exists()
+
+    def test_assets_point_at_the_release_files(self, tmp_path):
+        out = self.build(tmp_path, "--collection")
+        for folder, assets in (("gazetteer", {"index": "comuni"}),
+                               ("indirizzi-index", {"streets": "vie", "access-points": "civici"})):
+            collection = json.loads((out / folder / "collection.json").read_text())
+            index = json.loads((out / folder / "index.json").read_text())["files"]
+            assert collection["type"] == "Collection"
+            assert set(collection["assets"]) == set(assets)
+            for key, name in assets.items():
+                asset = collection["assets"][key]
+                path = (out / folder / asset["href"]).resolve()
+                assert path == (out / folder / "2026-11-02" / f"{name}.parquet").resolve()
+                assert path.exists()
+                assert asset["file:size"] == index[name]["size"] == path.stat().st_size
+                assert asset["file:checksum"] == index[name]["checksum"]
+                assert asset["table:row_count"] == index[name]["rows"]
+
+    def test_the_address_collection_validates(self, tmp_path):
+        out = self.build(tmp_path, "--collection")
+        collection = json.loads((out / "indirizzi-index/collection.json").read_text())
+        assert self.SCHEMA["$id"] in collection["stac_extensions"]
+        assert list(jsonschema.Draft7Validator(self.SCHEMA).iter_errors(collection)) == []
+
+    def test_the_gazetteer_collection_declares_its_fields(self, tmp_path):
+        out = self.build(tmp_path, "--collection")
+        collection = json.loads((out / "gazetteer/collection.json").read_text())
+        assert collection["id"] == "gazetteer"
+        assert collection["gazetteer:sort"] == "name_norm"
+        assert collection["assets"]["index"]["roles"] == ["data", "gazetteer-index"]
 
 
 if __name__ == "__main__":

@@ -28,7 +28,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "hyparquet": "^1.33.2",
-    "hyparquet-compressors": "^1.1.3"
+    "fzstd": "^0.1.1",
+    "hyparquet": "^1.33.2"
   }
 }

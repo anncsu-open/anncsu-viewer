@@ -2,7 +2,7 @@
 
 A geocoder for Italian addresses that runs in the browser and needs no server. It reads static Parquet files published with the ANNCSU catalog, fetching only the byte ranges a search needs with HTTP range requests. The package is private and not published yet; the viewer will adopt it in a later phase.
 
-It depends on hyparquet and hyparquet-compressors only, with no framework code. It is built with `tsc` to ES modules, and the built files load in plain Node as well as in a bundler.
+It depends on hyparquet and fzstd only, with no framework code. It is built with `tsc` to ES modules, and the built files load in plain Node as well as in a bundler.
 
 ## Entry points
 
@@ -58,6 +58,8 @@ Two STAC collections, built by `scripts/build_geocoding_index.py` and published 
 
 - `gazetteer`, the comuni, with the asset role `gazetteer-index` and, optionally, a `prominent` asset that holds the larger comuni. It follows the stac-gazetteer extension.
 - `indirizzi-index`, the streets and access points, with the roles `address-streets` and `address-points`. It follows the draft extension `geocoding/address-index/v0.1.0` of this repository.
+
+The Parquet files must be compressed with zstd, as `build_geocoding_index.py` writes them, or with snappy, or not at all. The reader decodes zstd with fzstd and hyparquet reads snappy and uncompressed pages itself. Pages in gzip, brotli or lz4 are not decoded, and reading them fails. Their decoders are left out because a browser would download them with every page that uses the package, and the brotli one alone is larger than the rest of the package.
 
 The reader takes sizes and footer lengths from the collection (`file:size`, `gazetteer:footer_metadata_bytes`, `address_index:footer_metadata_bytes`), so reading a footer takes one exact range request. A gazetteer asset under 5 MiB is loaded whole. A larger one is searched by prefix over the row-group statistics of `name_norm`, and fuzzy matching then works only over a `prominent` asset. Fetched row groups stay in memory per asset, so a later keystroke in the same comune makes no request.
 

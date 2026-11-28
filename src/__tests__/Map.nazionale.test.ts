@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
+import { useAppStore } from '@/store/app.store'
+import { PMTiles } from 'pmtiles'
 
 // Mock pmtiles
 vi.mock('pmtiles', () => ({
@@ -39,10 +41,17 @@ vi.mock('maplibre-gl', () => ({
       removeLayer: vi.fn(),
       removeSource: vi.fn(),
       getCanvas: vi.fn(() => ({ style: {} })),
+      // Every handler of an event runs, in the order they were added.
       on: vi.fn((event: string, layerOrCb: string | Function, cb?: Function) => {
         const key = cb ? `${event}:${layerOrCb}` : event
-        const handler = cb || layerOrCb
-        mockMapInstance._onHandlers[key] = handler
+        const handler = (cb || layerOrCb) as (...args: unknown[]) => void
+        const previous = mockMapInstance._onHandlers[key]
+        mockMapInstance._onHandlers[key] = previous
+          ? (...args: unknown[]) => {
+              previous(...args)
+              handler(...args)
+            }
+          : handler
       }),
     }
     return mockMapInstance
@@ -232,5 +241,79 @@ describe('Map (nazionale mode)', () => {
     const setHTMLCall = popupInstance.setHTML.mock.calls[0][0]
     expect(setHTMLCall).toContain('VIA ROMA')
     expect(setHTMLCall).not.toContain('Fuori confine comunale')
+  })
+
+  it('fits the map to the selected bbox', async () => {
+    const MapComponent = (await import('@/components/Map.vue')).default
+    const pinia = createPinia()
+    mount(MapComponent, { global: { plugins: [pinia] } })
+    await flushPromises()
+    mockMapInstance._onHandlers['load']()
+
+    useAppStore(pinia).setSelectedBbox([12.64, 42.37, 12.65, 42.38])
+    await flushPromises()
+
+    expect(mockMapInstance.fitBounds).toHaveBeenCalledWith(
+      [
+        [12.64, 42.37],
+        [12.65, 42.38],
+      ],
+      expect.objectContaining({ padding: expect.any(Number) }),
+    )
+  })
+
+  // The bounds wait for the PMTiles header, and the search can answer first.
+  describe('a selection made before the map exists', () => {
+    async function mountWithPendingHeader() {
+      let resolveHeader!: () => void
+      const header = new Promise((resolve) => {
+        resolveHeader = () => resolve({ minLon: 6.63, minLat: 35.49, maxLon: 18.52, maxLat: 47.09 })
+      })
+      vi.mocked(PMTiles).mockImplementationOnce(function () {
+        return { getHeader: () => header }
+      } as unknown as typeof PMTiles)
+      const MapComponent = (await import('@/components/Map.vue')).default
+      const pinia = createPinia()
+      mount(MapComponent, { global: { plugins: [pinia] } })
+      await flushPromises()
+      expect(mockMapInstance).toBeNull()
+      async function ready() {
+        resolveHeader()
+        await flushPromises()
+        return mockMapInstance
+      }
+      return { store: useAppStore(pinia), ready }
+    }
+
+    it('fits a street chosen while the header loads, once the map has loaded', async () => {
+      const { store, ready } = await mountWithPendingHeader()
+      store.setSelectedBbox([12.64, 42.38, 12.65, 42.39])
+      const map = await ready()
+      expect(map.fitBounds).not.toHaveBeenCalled()
+
+      map._onHandlers['load']()
+      expect(map.fitBounds).toHaveBeenCalledTimes(1)
+      expect(map.fitBounds).toHaveBeenCalledWith(
+        [
+          [12.64, 42.38],
+          [12.65, 42.39],
+        ],
+        { padding: 40, maxZoom: 18 },
+      )
+    })
+
+    it('flies to an address chosen while the header loads, once the map has loaded', async () => {
+      const { store, ready } = await mountWithPendingHeader()
+      store.setSelectedCoordinates([14.196848, 37.376112])
+      const map = await ready()
+      expect(map.flyTo).not.toHaveBeenCalled()
+
+      map._onHandlers['load']()
+      expect(map.flyTo).toHaveBeenCalledWith({ center: [14.196848, 37.376112], zoom: 18 })
+      expect(map.addSource).toHaveBeenCalledWith(
+        'selected-address',
+        expect.objectContaining({ type: 'geojson' }),
+      )
+    })
   })
 })

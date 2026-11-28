@@ -11,11 +11,23 @@ vi.mock('pmtiles', () => ({
   }),
 }))
 
+// MapLibre loads the style after the map is created and then fires 'load'.
+// The mock fires it on the next microtask, unless a test holds it back.
+let autoLoad = true
+
+type Handler = (...args: unknown[]) => void
+
+function loadMap(map: { _handlers: Record<string, Handler[]> }) {
+  for (const handler of map._handlers.load ?? []) handler()
+}
+
 // Mock maplibre-gl
 vi.mock('maplibre-gl', () => ({
   Map: vi.fn().mockImplementation(function (opts: any) {
+    const handlers: Record<string, Handler[]> = {}
     return {
       _opts: opts,
+      _handlers: handlers,
       flyTo: vi.fn(),
       fitBounds: vi.fn(),
       addControl: vi.fn(),
@@ -26,7 +38,12 @@ vi.mock('maplibre-gl', () => ({
       removeLayer: vi.fn(),
       removeSource: vi.fn(),
       getCanvas: vi.fn(() => ({ style: {} })),
-      on: vi.fn(),
+      on: vi.fn((event: string, layerOrCb: string | Handler, cb?: Handler) => {
+        const key = cb ? `${event}:${layerOrCb}` : event
+        const handler = (cb ?? layerOrCb) as Handler
+        ;(handlers[key] ??= []).push(handler)
+        if (key === 'load' && autoLoad) queueMicrotask(() => handler())
+      }),
     }
   }),
   NavigationControl: vi.fn(),
@@ -63,6 +80,7 @@ vi.mock('@/services/layer', () => ({
 }))
 
 import { executeQuery } from '@/services/duckdb'
+import { addGeoJsonLayerAndReturnLegend } from '@/services/layer'
 import { useAppStore } from '@/store/app.store'
 import * as maplibregl from 'maplibre-gl'
 
@@ -114,6 +132,7 @@ describe('Map', () => {
     const pinia = createPinia()
     setActivePinia(pinia)
     vi.clearAllMocks()
+    autoLoad = true
   })
 
   // MapLibre 6 looks for its worker next to its own module, which the
@@ -305,5 +324,138 @@ describe('Map', () => {
       ],
       { padding: 20 },
     )
+  })
+
+  // The bounds wait for DuckDB, which can take seconds on the first load,
+  // and the search answers sooner: what is chosen or cleared meanwhile must
+  // reach the map once it exists.
+  describe('a selection made before the map exists', () => {
+    const comune: [number, number, number, number] = [12.63, 42.37, 12.66, 42.39]
+
+    async function mountWithPendingBounds() {
+      let resolveBounds!: () => void
+      mockedExecuteQuery.mockImplementation((query: string) => {
+        if (query.includes('parquet_kv_metadata')) {
+          return new Promise((resolve) => {
+            resolveBounds = () => resolve(metadataResponse(makeGeoMetadata(comune)))
+          })
+        }
+        return Promise.resolve(undefined)
+      })
+      const MapComponent = (await import('@/components/Map.vue')).default
+      const pinia = createPinia()
+      mount(MapComponent, { global: { plugins: [pinia] } })
+      await flushPromises()
+      expect(MockedMap).not.toHaveBeenCalled()
+      async function ready() {
+        resolveBounds()
+        await flushPromises()
+        return MockedMap.mock.results[0].value
+      }
+      return { store: useAppStore(pinia), ready }
+    }
+
+    it('opens on the comune and then fits a street chosen while the bounds load', async () => {
+      const { store, ready } = await mountWithPendingBounds()
+      store.setSelectedBbox([12.64, 42.38, 12.65, 42.39])
+      const map = await ready()
+
+      expect(map._opts.bounds).toEqual([
+        [12.63, 42.37],
+        [12.66, 42.39],
+      ])
+      expect(map.fitBounds).toHaveBeenCalledTimes(1)
+      expect(map.fitBounds).toHaveBeenCalledWith(
+        [
+          [12.64, 42.38],
+          [12.65, 42.39],
+        ],
+        { padding: 40, maxZoom: 18 },
+      )
+    })
+
+    it('flies to an address chosen while the bounds load and highlights it', async () => {
+      const { store, ready } = await mountWithPendingBounds()
+      store.setSelectedCoordinates([12.645, 42.384])
+      const map = await ready()
+
+      expect(map.flyTo).toHaveBeenCalledWith({ center: [12.645, 42.384], zoom: 18 })
+      expect(map.addSource).toHaveBeenCalledWith(
+        'selected-address',
+        expect.objectContaining({ type: 'geojson' }),
+      )
+    })
+
+    it('waits for the map to load before applying the selection', async () => {
+      autoLoad = false
+      const { store, ready } = await mountWithPendingBounds()
+      store.setSelectedCoordinates([12.645, 42.384])
+      const map = await ready()
+
+      // MapLibre takes no source before its style has loaded.
+      expect(map.flyTo).not.toHaveBeenCalled()
+      expect(map.addSource).not.toHaveBeenCalled()
+      loadMap(map)
+      expect(map.flyTo).toHaveBeenCalledTimes(1)
+      expect(map.addSource).toHaveBeenCalledWith(
+        'selected-address',
+        expect.objectContaining({ type: 'geojson' }),
+      )
+    })
+
+    it('takes a reset made while the bounds load, so the next one works too', async () => {
+      const { store, ready } = await mountWithPendingBounds()
+      store.triggerResetView()
+      const map = await ready()
+      expect(store.resetView).toBe(false)
+
+      store.triggerResetView()
+      await flushPromises()
+      expect(map.fitBounds).toHaveBeenLastCalledWith(
+        [
+          [12.63, 42.37],
+          [12.66, 42.39],
+        ],
+        { padding: 20 },
+      )
+    })
+  })
+
+  describe('layer query in comunale mode', () => {
+    async function mountWithQuery() {
+      mockedExecuteQuery.mockResolvedValue(undefined)
+      const MapComponent = (await import('@/components/Map.vue')).default
+      const pinia = createPinia()
+      const store = useAppStore(pinia)
+      const query = "SELECT * FROM read_parquet('http://localhost:5173/data/anncsu-indirizzi.parquet')"
+      store.setQuery(query)
+      mount(MapComponent, { global: { plugins: [pinia] } })
+      await flushPromises()
+      return { store, query }
+    }
+
+    it('draws the layer from the query set before the map mounts', async () => {
+      const { query } = await mountWithQuery()
+      expect(vi.mocked(addGeoJsonLayerAndReturnLegend)).toHaveBeenCalledTimes(1)
+      expect(vi.mocked(addGeoJsonLayerAndReturnLegend).mock.calls[0][1]).toBe(query)
+    })
+
+    it('does not draw it again when an address or a street is chosen or the view is reset', async () => {
+      const { store } = await mountWithQuery()
+      const mapInstance = MockedMap.mock.results[0].value
+
+      store.setSelectedCoordinates([12.5, 42.0])
+      await flushPromises()
+      store.setSelectedBbox([12.6, 42.3, 12.7, 42.4])
+      await flushPromises()
+      store.setSelectedCoordinates(null)
+      store.triggerResetView()
+      await flushPromises()
+
+      expect(vi.mocked(addGeoJsonLayerAndReturnLegend)).toHaveBeenCalledTimes(1)
+      expect(mapInstance.flyTo).toHaveBeenCalledTimes(1)
+      // One fit for the street, one for the reset.
+      expect(mapInstance.fitBounds).toHaveBeenCalledTimes(2)
+    })
   })
 })

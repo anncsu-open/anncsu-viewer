@@ -26,7 +26,6 @@ README.md, next to this script, lists what the fixtures contain and why.
 """
 
 import argparse
-import json
 import shutil
 import sys
 import tempfile
@@ -40,14 +39,14 @@ REPO = HERE.parents[3]
 sys.path.insert(0, str(REPO / "scripts"))
 
 from build_geocoding_index import (
-    ACCESS_POINTS_SORT,
-    STREETS_SORT,
     build_access_points,
     build_gazetteer,
     build_streets,
+    bbox_of,
+    write_address_collection,
+    write_gazetteer_collection,
     write_index,
 )
-from geocoding_normalize import NAME_NORMALIZATION, STREET_NORMALIZATION
 
 RELEASE = "2026-11-02"
 # The fixture gazetteer has 11 rows: groups of 4 make three, and put the two
@@ -100,18 +99,6 @@ EDGE_CASE_STREETS = {
     ("009029", 677187): "VIA DEL PORA, 14 with suffixes 2 to 12",
 }
 
-# As scripts/build_catalog.py declares them.
-GAZETTEER_EXTENSION = (
-    "https://cholmes.github.io/stac-gazetteer/gazetteer/v1.0.0/schema.json"
-)
-ADDRESS_INDEX_EXTENSION = (
-    "https://raw.githubusercontent.com/anncsu-open/anncsu-viewer/main/"
-    "geocoding/address-index/v0.1.0/schema.json"
-)
-FILE_SCHEMA = "https://stac-extensions.github.io/file/v2.1.0/schema.json"
-TABLE_SCHEMA = "https://stac-extensions.github.io/table/v1.2.0/schema.json"
-PARQUET = "application/vnd.apache.parquet"
-
 
 def extract(
     source: Path, out: Path, comuni: list[str], streets: list[tuple[str, int]]
@@ -132,99 +119,6 @@ def extract(
             "comuni": comuni,
             "streets": [f"{code}:{street}" for code, street in streets],
         },
-    )
-
-
-def bbox_of(path: Path) -> list[float]:
-    """The extent of a gazetteer or streets file, from its bbox column."""
-    [row] = duckdb.sql(
-        """
-        SELECT min(bbox.xmin), min(bbox.ymin), max(bbox.xmax), max(bbox.ymax)
-        FROM read_parquet($path)
-        """,
-        params={"path": str(path)},
-    ).fetchall()
-    return list(row)
-
-
-def collection(
-    collection_id: str,
-    description: str,
-    extension: str,
-    bbox: list[float],
-    fields: dict,
-    assets: dict,
-) -> dict:
-    """A STAC Collection with only what the reader and the validator need."""
-    return {
-        "type": "Collection",
-        "stac_version": "1.1.0",
-        "stac_extensions": [extension, FILE_SCHEMA, TABLE_SCHEMA],
-        "id": collection_id,
-        "description": description,
-        "license": "CC-BY-4.0",
-        "extent": {
-            "spatial": {"bbox": [bbox]},
-            "temporal": {"interval": [[f"{RELEASE}T00:00:00Z", None]]},
-        },
-        "version": RELEASE,
-        **fields,
-        "assets": assets,
-        "links": [],
-    }
-
-
-def asset(entry: dict, role: str, prefix: str, extra: dict | None = None) -> dict:
-    """One Parquet asset from its index.json entry, as build_catalog.py writes it."""
-    return {
-        "href": entry["href"],
-        "type": PARQUET,
-        "roles": ["data", role],
-        "file:size": entry["size"],
-        "file:checksum": entry["checksum"],
-        "table:row_count": entry["rows"],
-        **(extra or {}),
-        f"{prefix}:row_groups": entry["row_groups"],
-        f"{prefix}:row_group_rows": entry["row_group_rows"],
-        f"{prefix}:footer_metadata_bytes": entry["footer_metadata_bytes"],
-    }
-
-
-def write_json(path: Path, document: dict) -> None:
-    path.write_text(json.dumps(document, indent=2, ensure_ascii=False) + "\n")
-
-
-def write_address_collection(
-    index_dir: Path, bbox: list[float], description: str
-) -> None:
-    """The address collection of a built index, from its index.json."""
-    files = json.loads((index_dir / "index.json").read_text())["files"]
-    write_json(
-        index_dir / "collection.json",
-        collection(
-            "indirizzi-index",
-            description,
-            ADDRESS_INDEX_EXTENSION,
-            bbox,
-            {
-                "address_index:normalization": STREET_NORMALIZATION,
-                "address_index:place_column": "codice_istat",
-            },
-            {
-                "streets": asset(
-                    files["vie"],
-                    "address-streets",
-                    "address_index",
-                    {"address_index:sort": STREETS_SORT},
-                ),
-                "access-points": asset(
-                    files["civici"],
-                    "address-points",
-                    "address_index",
-                    {"address_index:sort": ACCESS_POINTS_SORT},
-                ),
-            },
-        ),
     )
 
 
@@ -263,21 +157,8 @@ def build_all(source: Path, comuni: Path, out: Path) -> None:
     write_index(index_dir, RELEASE, {"vie": streets, "civici": access_points})
 
     bbox = bbox_of(Path(gazetteer["path"]))
-    files = json.loads((gazetteer_dir / "index.json").read_text())["files"]
-    write_json(
-        gazetteer_dir / "collection.json",
-        collection(
-            "gazetteer",
-            "Test fixture: the comuni of the geocoder package tests.",
-            GAZETTEER_EXTENSION,
-            bbox,
-            {
-                "gazetteer:levels": [3],
-                "gazetteer:normalization": NAME_NORMALIZATION,
-                "gazetteer:sort": "name_norm",
-            },
-            {"index": asset(files["comuni"], "gazetteer-index", "gazetteer")},
-        ),
+    write_gazetteer_collection(
+        gazetteer_dir, bbox, "Test fixture: the comuni of the geocoder package tests."
     )
     write_address_collection(
         index_dir,

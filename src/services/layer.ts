@@ -61,7 +61,7 @@ export async function addGeoJsonLayerAndReturnLegend(map: Map, query = '') {
       },
     })
   } else {
-    // Layer for polygons (H3 grid or areas)
+    // Any other geometry is drawn as filled areas, shaded by the count property
     map.addLayer({
       id: 'places-area',
       type: 'fill',

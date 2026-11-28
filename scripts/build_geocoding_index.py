@@ -11,6 +11,11 @@ Usage:
     uv run scripts/build_geocoding_index.py --input data/anncsu-indirizzi.parquet \\
         --comuni data/comuni.json --out data --release 2026-11-02
 
+With --collection it also writes a minimal collection.json next to each
+index.json, so that a deployment without the national catalog can publish
+the folders as they are. The national pipeline leaves it off and gets its
+full collections from build_catalog.py.
+
 Writes three Parquet files, each sorted so that a browser can find its rows
 with HTTP range requests and the row-group statistics:
 
@@ -36,7 +41,12 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from geocoding_normalize import fold_name, fold_street
+from geocoding_normalize import (
+    NAME_NORMALIZATION,
+    STREET_NORMALIZATION,
+    fold_name,
+    fold_street,
+)
 
 BBOX = pa.struct(
     [
@@ -349,6 +359,138 @@ def build_access_points(
     return parquet_facts(out, row_group_rows)
 
 
+# As scripts/build_catalog.py declares them.
+GAZETTEER_EXTENSION = (
+    "https://cholmes.github.io/stac-gazetteer/gazetteer/v1.0.0/schema.json"
+)
+ADDRESS_INDEX_EXTENSION = (
+    "https://raw.githubusercontent.com/anncsu-open/anncsu-viewer/main/"
+    "geocoding/address-index/v0.1.0/schema.json"
+)
+FILE_SCHEMA = "https://stac-extensions.github.io/file/v2.1.0/schema.json"
+TABLE_SCHEMA = "https://stac-extensions.github.io/table/v1.2.0/schema.json"
+PARQUET = "application/vnd.apache.parquet"
+
+
+def bbox_of(path: Path) -> list[float]:
+    """The extent of a gazetteer or streets file, from its bbox column."""
+    [row] = duckdb.sql(
+        """
+        SELECT min(bbox.xmin), min(bbox.ymin), max(bbox.xmax), max(bbox.ymax)
+        FROM read_parquet($path)
+        """,
+        params={"path": str(path)},
+    ).fetchall()
+    return list(row)
+
+
+def collection(
+    collection_id: str,
+    release: str,
+    description: str,
+    extension: str,
+    bbox: list[float],
+    fields: dict,
+    assets: dict,
+) -> dict:
+    """A STAC Collection with only what the reader and the validator need."""
+    return {
+        "type": "Collection",
+        "stac_version": "1.1.0",
+        "stac_extensions": [extension, FILE_SCHEMA, TABLE_SCHEMA],
+        "id": collection_id,
+        "description": description,
+        "license": "CC-BY-4.0",
+        "extent": {
+            "spatial": {"bbox": [bbox]},
+            "temporal": {"interval": [[f"{release}T00:00:00Z", None]]},
+        },
+        "version": release,
+        **fields,
+        "assets": assets,
+        "links": [],
+    }
+
+
+def asset(entry: dict, role: str, prefix: str, extra: dict | None = None) -> dict:
+    """One Parquet asset from its index.json entry, as build_catalog.py writes it."""
+    return {
+        "href": entry["href"],
+        "type": PARQUET,
+        "roles": ["data", role],
+        "file:size": entry["size"],
+        "file:checksum": entry["checksum"],
+        "table:row_count": entry["rows"],
+        **(extra or {}),
+        f"{prefix}:row_groups": entry["row_groups"],
+        f"{prefix}:row_group_rows": entry["row_group_rows"],
+        f"{prefix}:footer_metadata_bytes": entry["footer_metadata_bytes"],
+    }
+
+
+def write_json(path: Path, document: dict) -> None:
+    path.write_text(json.dumps(document, indent=2, ensure_ascii=False) + "\n")
+
+
+def write_gazetteer_collection(
+    gazetteer_dir: Path, bbox: list[float], description: str
+) -> None:
+    """The gazetteer's collection.json, from its index.json."""
+    index = json.loads((gazetteer_dir / "index.json").read_text())
+    write_json(
+        gazetteer_dir / "collection.json",
+        collection(
+            "gazetteer",
+            index["release"],
+            description,
+            GAZETTEER_EXTENSION,
+            bbox,
+            {
+                "gazetteer:levels": [3],
+                "gazetteer:normalization": NAME_NORMALIZATION,
+                "gazetteer:sort": "name_norm",
+            },
+            {"index": asset(index["files"]["comuni"], "gazetteer-index", "gazetteer")},
+        ),
+    )
+
+
+def write_address_collection(
+    index_dir: Path, bbox: list[float], description: str
+) -> None:
+    """The address index's collection.json, from its index.json."""
+    index = json.loads((index_dir / "index.json").read_text())
+    files = index["files"]
+    write_json(
+        index_dir / "collection.json",
+        collection(
+            "indirizzi-index",
+            index["release"],
+            description,
+            ADDRESS_INDEX_EXTENSION,
+            bbox,
+            {
+                "address_index:normalization": STREET_NORMALIZATION,
+                "address_index:place_column": "codice_istat",
+            },
+            {
+                "streets": asset(
+                    files["vie"],
+                    "address-streets",
+                    "address_index",
+                    {"address_index:sort": STREETS_SORT},
+                ),
+                "access-points": asset(
+                    files["civici"],
+                    "address-points",
+                    "address_index",
+                    {"address_index:sort": ACCESS_POINTS_SORT},
+                ),
+            },
+        ),
+    )
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -365,6 +507,12 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument(
         "--release", required=True, help="the ANNCSU release date, YYYY-MM-DD"
+    )
+    parser.add_argument(
+        "--collection",
+        action="store_true",
+        help="also write a minimal STAC collection.json next to each index.json, "
+        "for a deployment that has no build_catalog.py catalog",
     )
     args = parser.parse_args(argv)
 
@@ -384,6 +532,16 @@ def main(argv: list[str] | None = None) -> None:
         args.release,
         {"vie": facts["streets"], "civici": facts["access_points"]},
     )
+    if args.collection:
+        bbox = bbox_of(Path(facts["gazetteer"]["path"]))
+        write_gazetteer_collection(
+            args.out / "gazetteer", bbox, "The comuni of the ANNCSU address index."
+        )
+        write_address_collection(
+            args.out / "indirizzi-index",
+            bbox,
+            "The streets and access points of the ANNCSU address index.",
+        )
     print(json.dumps(facts, indent=2))
 
 
