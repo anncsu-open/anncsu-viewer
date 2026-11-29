@@ -164,12 +164,16 @@ def build_all(source: Path, comuni: Path, out: Path) -> None:
 
     bbox = bbox_of(Path(gazetteer["path"]))
     write_gazetteer_collection(
-        gazetteer_dir, bbox, "Test fixture: the comuni of the geocoder package tests."
+        gazetteer_dir,
+        bbox,
+        "Test fixture: the comuni of the geocoder package tests.",
+        "../indirizzi-index/collection.json",
     )
     write_address_collection(
         index_dir,
         bbox,
         "Test fixture: the streets and access points of the geocoder package tests.",
+        "../gazetteer/collection.json",
     )
     report({"comuni": gazetteer, "vie": streets, "civici": access_points})
 

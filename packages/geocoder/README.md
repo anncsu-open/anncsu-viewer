@@ -6,7 +6,7 @@ It depends on hyparquet and fzstd only, with no framework code. It is built with
 
 ## Entry points
 
-There are three, so that a page that only needs comuni does not load the address code.
+There are four, so that a page that only needs comuni does not load the address code.
 
 ```ts
 // @anncsu-open/geocoder/gazetteer: comuni on their own
@@ -51,6 +51,84 @@ Every result has a `type`, a `label` to show, a `score` and a `rank`. `rank.matc
 `suggest` shows one entry per label. With a house number it reads the numbers of at most three streets, all of the best class found: first the number typed, then the longer numbers that start with it, then the nearest numbers of a street that lacks it. The numbers of a street found by a typo come after all others. `lookup` returns every access point that matches, and takes a `streetId` or a street name.
 
 A street or address that `geocoder.suggest` finds through a comune named in the text also carries `comuneMatch`, the rank of the comune part of the text. The comune part is split from the rest at a comma, or after the comune name when a street type follows ("Vacone via San Giovanni"). The comune can also come last: "Via Roma 15, Vacone", or with no comma "Via Tuscolana 34 Roma" once the comune's whole name is typed. A street type and one word stay a street, so "Via Roma" is not read as the comune of Roma. When the name matches several comuni (Castro), each gives its own entries, at most three comuni, and the number typed comes first in all of them before any longer number.
+
+## Opening a search from a STAC collection
+
+A page that knows only the URL of a collection can ask the package which search it supports.
+
+```ts
+import { openFromCollection } from '@anncsu-open/geocoder'
+
+const result = await openFromCollection(collectionUrl, { signal })
+if ('search' in result) {
+  const { search } = result   // kind: 'geocoder' | 'addresses' | 'gazetteer'
+} else {
+  result.unsupported          // 'no-extension' | 'several-comuni' | 'unreachable'
+}
+```
+
+The collection is recognised by its `stac_extensions`: a schema URL ending in `/address-index/v0.*/schema.json` or `/gazetteer/v1.*/schema.json`, tested with `declaresExtension(stac, name)`. A `rel: related` link to the other kind of collection is followed once, and its URL resolves against the collection's. The result depends on what is found:
+
+- Both an address index and a gazetteer: `kind: 'geocoder'`, with the `geocoder` and the two searches it combines.
+- An address index with one comune and no gazetteer: `kind: 'addresses'`, with that comune's `codiceIstat`.
+- A gazetteer alone: `kind: 'gazetteer'`.
+- An address index with several comuni and no gazetteer: `unsupported: 'several-comuni'`, because a free-text search needs a comune to look in.
+- Neither extension: `unsupported: 'no-extension'`.
+
+Before it returns a search, it reads the first 4 bytes of each Parquet file the search uses, so a data host that answers 404 or blocks CORS shows up in this result, before any `suggest`. A collection or data file that cannot be read, because the host answers with an error status or the fetch rejects as it does under CORS, gives `unsupported: 'unreachable'` and a `detail` string with the HTTP status or the error message; the call itself does not reject. A `related` collection that cannot be read, or whose files cannot, is left out, and the collection opens with what it has. An aborted `signal` is the exception: the call rejects with the `AbortError`.
+
+## A search box on a MapLibre map
+
+`@anncsu-open/geocoder/maplibre` has `AddressSearchControl`, a control for a MapLibre map with a search box on top of a `CollectionSearch`. It never imports `maplibre-gl`: it only uses the map passed to `onAdd`, through the small `MapLike` interface, so it works with any MapLibre version whose map has those methods.
+
+```ts
+import { openFromCollection } from '@anncsu-open/geocoder'
+import { AddressSearchControl } from '@anncsu-open/geocoder/maplibre'
+
+const result = await openFromCollection(collectionUrl)
+if ('search' in result) {
+  const control = new AddressSearchControl({
+    search: result.search,
+    strings: {
+      label: 'Cerca un indirizzo',
+      placeholder: 'Via, numero, comune',
+      noResults: 'Nessun risultato',
+      error: 'Ricerca non riuscita',
+    },
+  })
+  map.addControl(control, 'top-left')
+  control.on('select', (found) => console.log(found.label))
+  control.on('clear', () => {})
+}
+```
+
+The options are `limit` (8 options), `debounceMs` (120) and `addressZoom` (17). The strings are the caller's, so the page chooses the language.
+
+The input is a WAI-ARIA combobox over a listbox: ArrowUp and ArrowDown move through the options, Enter selects, Escape closes the list, and a click selects too. A message for no results or a failed search goes in a `role="status"` element.
+
+What a choice does:
+
+- A comune: the map fits its bounds. With a geocoder the input becomes `"<name>, "` and keeps the focus, so the street can follow; with a gazetteer alone the input shows the label.
+- A street: the map fits its bounds.
+- An address: a point in the source and circle layer `anncsu-address-point`, and the map flies to it at `addressZoom`. If the style has not loaded yet, the point is added once it has.
+
+A search runs on any non-empty text. A newer search aborts the older one, and only the newest answer is shown. Emptying the input removes the point and emits `clear`, as `control.clear()` does. `onRemove` removes the point, the element and the document listeners. The control adds one `<style id="anncsu-address-search-style">` to the page, with every rule under `.anncsu-address-search`.
+
+## Using the package without a bundler
+
+A page that cannot install the package, such as one built with a frozen lockfile, can take one prebuilt file:
+
+```sh
+npm run bundle --workspace packages/geocoder
+```
+
+This writes `packages/geocoder/dist/bundle/anncsu-geocoder.js`, a minified ESM file of about 139 kB (40 kB gzipped) with `hyparquet` and `fzstd` inlined and no bare import. It exports everything the root entry exports, `AddressSearchControl` included, and does not contain `maplibre-gl`. Copy it next to the page and import it by path:
+
+```js
+import { openFromCollection, AddressSearchControl } from './anncsu-geocoder.js'
+```
+
+`dist` is git-ignored, so build the file from a commit you can name and record that commit with the copy.
 
 ## Data it expects
 

@@ -51,5 +51,11 @@
       "gazetteer:footer_metadata_bytes": 6659
     }
   },
-  "links": []
+  "links": [
+    {
+      "rel": "related",
+      "href": "../indirizzi-index/collection.json",
+      "type": "application/json"
+    }
+  ]
 }

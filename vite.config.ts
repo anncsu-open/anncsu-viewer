@@ -33,6 +33,7 @@ export default defineConfig({
       { find: /^@anncsu-open\/geocoder$/, replacement: geocoderSrc('index.ts') },
       { find: /^@anncsu-open\/geocoder\/gazetteer$/, replacement: geocoderSrc('gazetteer-entry.ts') },
       { find: /^@anncsu-open\/geocoder\/addresses$/, replacement: geocoderSrc('addresses-entry.ts') },
+      { find: /^@anncsu-open\/geocoder\/maplibre$/, replacement: geocoderSrc('maplibre-entry.ts') },
     ],
   },
 })

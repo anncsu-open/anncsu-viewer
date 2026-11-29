@@ -27,7 +27,13 @@ import pyarrow.parquet as pq
 import pytest
 
 from geocoding_normalize import fold_name
-from build_geocoding_index import build_access_points, build_gazetteer, build_streets, main
+from build_geocoding_index import (
+    build_access_points,
+    build_gazetteer,
+    build_streets,
+    main,
+    write_address_collection,
+)
 
 FAR = (9.0, 45.0)  # an out-of-bounds point, far from every comune below
 
@@ -865,6 +871,22 @@ class TestCollectionFlag:
         assert collection["id"] == "gazetteer"
         assert collection["gazetteer:sort"] == "name_norm"
         assert collection["assets"]["index"]["roles"] == ["data", "gazetteer-index"]
+
+    def test_the_two_collections_link_each_other(self, tmp_path):
+        out = self.build(tmp_path, "--collection")
+        for folder, sibling in (("gazetteer", "indirizzi-index"), ("indirizzi-index", "gazetteer")):
+            collection = json.loads((out / folder / "collection.json").read_text())
+            related = [link for link in collection["links"] if link["rel"] == "related"]
+            assert related == [
+                {"rel": "related", "href": f"../{sibling}/collection.json",
+                 "type": "application/json"}
+            ]
+
+    def test_a_collection_written_alone_links_nothing(self, tmp_path):
+        out = self.build(tmp_path)
+        write_address_collection(out / "indirizzi-index", [0.0, 0.0, 1.0, 1.0], "Alone.")
+        collection = json.loads((out / "indirizzi-index/collection.json").read_text())
+        assert [link for link in collection["links"] if link["rel"] == "related"] == []
 
 
 if __name__ == "__main__":
