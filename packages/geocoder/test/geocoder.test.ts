@@ -158,6 +158,7 @@ describe('a comune and an address', () => {
     'Vacone, Via San Giovanni 1',
     'Vacone Via San Giovanni 1',
     'Via San Giovanni 1, Vacone',
+    'Via San Giovanni 1 Vacone',
   ])('finds number 1 on VIA SAN GIOVANNI in Vacone from "%s"', async (text) => {
     const { geocoder } = await open()
     const found = await geocoder.suggest(text)
@@ -473,6 +474,54 @@ describe('parts of the text that are not a comune', () => {
       expect(found[0]).toEqual(
         expect.objectContaining({ type: 'address', label: 'VIA SAN GIOVANNI 1, Vacone' }),
       )
+    },
+  )
+})
+
+describe('a comune after the address, with no comma', () => {
+  it('finds a number in Roma typed with the comune last', async () => {
+    const { geocoder } = await open()
+    const found = await geocoder.suggest('via dei fori imperiali 25 roma')
+    expect(found[0]).toEqual(
+      expect.objectContaining({
+        type: 'address',
+        codiceIstat: '058091',
+        label: 'VIA DEI FORI IMPERIALI 25, Roma',
+      }),
+    )
+  })
+
+  it('finds the street when the comune follows its name', async () => {
+    const { geocoder } = await open()
+    const found = await geocoder.suggest('via san giovanni vacone')
+    expect(found[0]).toEqual(
+      expect.objectContaining({ type: 'street', codiceIstat: VACONE, streetId: 468312 }),
+    )
+  })
+
+  it('reads a comune of several words at the end', async () => {
+    const { geocoder } = await open()
+    const found = await geocoder.suggest('via fratelli cervi 10/1 Sant’Ambrogio di Torino')
+    expect(found[0]?.label).toBe("VIA FRATELLI CERVI 10/1, Sant'Ambrogio di Torino")
+  })
+
+  it('takes the longest run of words at the end that names a comune', async () => {
+    const gazetteer = listGazetteer([
+      ['900003', 'Sesto', 'Bolzano/Bozen'],
+      ['900004', 'Sesto Calende', 'Varese'],
+      ['900007', 'Calende', 'Varese'],
+    ])
+    const { asked, geocoder } = await open({ gazetteer })
+    await geocoder.suggest('Via Roma 1 Sesto Calende')
+    expect(asked).toEqual(['900004'])
+  })
+
+  it.each(['via vacone', 'Via Roma'])(
+    'reads "%s" as a street, not as a street type in a comune',
+    async (text) => {
+      const { asked, geocoder } = await open()
+      await geocoder.suggest(text)
+      expect(asked).toEqual([])
     },
   )
 })

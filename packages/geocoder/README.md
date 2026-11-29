@@ -50,7 +50,7 @@ Every result has a `type`, a `label` to show, a `score` and a `rank`. `rank.matc
 
 `suggest` shows one entry per label. With a house number it reads the numbers of at most three streets, all of the best class found: first the number typed, then the longer numbers that start with it, then the nearest numbers of a street that lacks it. The numbers of a street found by a typo come after all others. `lookup` returns every access point that matches, and takes a `streetId` or a street name.
 
-A street or address that `geocoder.suggest` finds through a comune named in the text also carries `comuneMatch`, the rank of the comune part of the text. The comune part is split from the rest at a comma, or after the comune name when a street type follows ("Vacone via San Giovanni"), and the reversed form "Via Roma 15, Vacone" works too. When the name matches several comuni (Castro), each gives its own entries, at most three comuni, and the number typed comes first in all of them before any longer number.
+A street or address that `geocoder.suggest` finds through a comune named in the text also carries `comuneMatch`, the rank of the comune part of the text. The comune part is split from the rest at a comma, or after the comune name when a street type follows ("Vacone via San Giovanni"). The comune can also come last: "Via Roma 15, Vacone", or with no comma "Via Tuscolana 34 Roma" once the comune's whole name is typed. A street type and one word stay a street, so "Via Roma" is not read as the comune of Roma. When the name matches several comuni (Castro), each gives its own entries, at most three comuni, and the number typed comes first in all of them before any longer number.
 
 ## Data it expects
 

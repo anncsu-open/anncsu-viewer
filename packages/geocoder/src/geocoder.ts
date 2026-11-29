@@ -1,8 +1,8 @@
 // Reads free text that can name a comune, a street in it and a house number,
 // as the viewer's search box gets it: "Vacone, Via San Giovanni 1", "Vacone
-// Via San Giovanni 1", "Via San Giovanni 1, Vacone", or a comune alone. The
-// comuni come from the gazetteer, the streets and numbers from the address
-// index of each comune found.
+// Via San Giovanni 1", "Via San Giovanni 1, Vacone", "Via San Giovanni 1
+// Vacone", or a comune alone. The comuni come from the gazetteer, the streets
+// and numbers from the address index of each comune found.
 
 import type { Address, Addresses, Street } from './addresses.js'
 import { matchStreetType } from './fuzzy.js'
@@ -39,8 +39,9 @@ export interface SuggestOptions {
 export interface Geocoder {
   /**
    * Streets or addresses when the text names a comune and something in it.
-   * The comune part is taken from either side of a comma, or from the words
-   * before a street type. Otherwise comuni: the one named when nothing in it
+   * The comune part is taken from either side of a comma, from the words
+   * before a street type, or from the last words of a text that starts with
+   * a street type. Otherwise comuni: the one named when nothing in it
    * matched, those to choose from when the name is unclear, or those the
    * whole text matches. An aborted call rejects with the AbortError and
    * returns nothing.
@@ -165,6 +166,32 @@ export function createGeocoder({ gazetteer, addresses }: GeocoderOptions): Geoco
   }
 
   /**
+   * The same with the comune last, in a text that starts with a street type:
+   * the longest run of trailing words that is exactly a comune's name, when
+   * a street type and at least one more word come before it ("Via Tuscolana
+   * 34 Roma"). A street type and one word stay a street: in "Via Roma" Roma
+   * is the street's name. A run starting with a number names no comune.
+   */
+  const trailingComune = async (
+    text: string,
+    signal: AbortSignal | undefined,
+  ): Promise<Reading[]> => {
+    if (!startsWithStreetType(text)) return []
+    const words = text.split(/\s+/)
+    for (let n = 2; n < words.length; n++) {
+      if (letters(words[n]!) === 0) continue
+      const found = await gazetteer.search(words.slice(n).join(' '), {
+        limit: CANDIDATES,
+        signal,
+      })
+      const comuni = found.filter((p) => p.rank.matchClass === 'exact')
+      const address = words.slice(0, n).join(' ')
+      if (comuni.length) return comuni.map((comune) => ({ comune, address }))
+    }
+    return []
+  }
+
+  /**
    * The streets and addresses of every reading, labelled with their comune.
    * `homonyms` are the names of more than one comune the text matched.
    */
@@ -228,7 +255,8 @@ export function createGeocoder({ gazetteer, addresses }: GeocoderOptions): Geoco
     // looks like a street type: "Laino Borgo", "Sesto Cale".
     const named = whole[0]?.rank.matchClass
     if (named === 'exact' || named === 'prefix') return whole
-    const readings = await leadingComune(text, signal)
+    let readings = await leadingComune(text, signal)
+    if (!readings.length) readings = await trailingComune(text, signal)
     return readings.length ? inReadComuni(readings, limit, signal) : whole
   }
 
