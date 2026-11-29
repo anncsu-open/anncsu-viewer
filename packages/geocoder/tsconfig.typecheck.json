@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["src/**/*", "test/**/*.test-d.ts"],
+  "compilerOptions": { "rootDir": ".", "noEmit": true, "types": [] }
+}

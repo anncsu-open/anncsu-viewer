@@ -119,10 +119,13 @@ const labels = (found: Suggestion[]) => found.map((r) => r.label)
 describe('the "." entry point', () => {
   it('exports the geocoder and both searches, and no internal module', () => {
     expect(Object.keys(entry).sort()).toEqual([
+      'AddressSearchControl',
       'FULL_LOAD_BYTES',
       'compareRank',
       'createGeocoder',
+      'declaresExtension',
       'openAddresses',
+      'openFromCollection',
       'openGazetteer',
     ])
   })

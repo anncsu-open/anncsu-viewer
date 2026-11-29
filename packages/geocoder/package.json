@@ -20,10 +20,15 @@
     "./addresses": {
       "types": "./dist/addresses-entry.d.ts",
       "default": "./dist/addresses-entry.js"
+    },
+    "./maplibre": {
+      "types": "./dist/maplibre-entry.d.ts",
+      "default": "./dist/maplibre-entry.js"
     }
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "bundle": "vite build --config vite.bundle.config.ts",
     "type-check": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },

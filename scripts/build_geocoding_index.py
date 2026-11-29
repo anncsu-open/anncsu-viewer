@@ -409,8 +409,12 @@ def collection(
     bbox: list[float],
     fields: dict,
     assets: dict,
+    related: str | None = None,
 ) -> dict:
-    """A STAC Collection with only what the reader and the validator need."""
+    """A STAC Collection with only what the reader and the validator need.
+
+    related is the href of a sibling collection, linked with rel "related".
+    """
     return {
         "type": "Collection",
         "stac_version": "1.1.0",
@@ -425,7 +429,11 @@ def collection(
         "version": release,
         **fields,
         "assets": assets,
-        "links": [],
+        "links": (
+            [{"rel": "related", "href": related, "type": "application/json"}]
+            if related
+            else []
+        ),
     }
 
 
@@ -450,7 +458,10 @@ def write_json(path: Path, document: dict) -> None:
 
 
 def write_gazetteer_collection(
-    gazetteer_dir: Path, bbox: list[float], description: str
+    gazetteer_dir: Path,
+    bbox: list[float],
+    description: str,
+    related: str | None = None,
 ) -> None:
     """The gazetteer's collection.json, from its index.json."""
     index = json.loads((gazetteer_dir / "index.json").read_text())
@@ -468,12 +479,16 @@ def write_gazetteer_collection(
                 "gazetteer:sort": "name_norm",
             },
             {"index": asset(index["files"]["comuni"], "gazetteer-index", "gazetteer")},
+            related,
         ),
     )
 
 
 def write_address_collection(
-    index_dir: Path, bbox: list[float], description: str
+    index_dir: Path,
+    bbox: list[float],
+    description: str,
+    related: str | None = None,
 ) -> None:
     """The address index's collection.json, from its index.json."""
     index = json.loads((index_dir / "index.json").read_text())
@@ -504,6 +519,7 @@ def write_address_collection(
                     {"address_index:sort": ACCESS_POINTS_SORT},
                 ),
             },
+            related,
         ),
     )
 
@@ -552,12 +568,16 @@ def main(argv: list[str] | None = None) -> None:
     if args.collection:
         bbox = bbox_of(Path(facts["gazetteer"]["path"]))
         write_gazetteer_collection(
-            args.out / "gazetteer", bbox, "The comuni of the ANNCSU address index."
+            args.out / "gazetteer",
+            bbox,
+            "The comuni of the ANNCSU address index.",
+            "../indirizzi-index/collection.json",
         )
         write_address_collection(
             args.out / "indirizzi-index",
             bbox,
             "The streets and access points of the ANNCSU address index.",
+            "../gazetteer/collection.json",
         )
     print(json.dumps(facts, indent=2))
 

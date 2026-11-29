@@ -75,5 +75,11 @@
       "address_index:footer_metadata_bytes": 47943
     }
   },
-  "links": []
+  "links": [
+    {
+      "rel": "related",
+      "href": "../gazetteer/collection.json",
+      "type": "application/json"
+    }
+  ]
 }
