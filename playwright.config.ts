@@ -2,15 +2,27 @@ import { defineConfig } from '@playwright/test'
 
 type Mode = 'nazionale' | 'comunale'
 
+// The geocoding index each mode searches: the geocoder package's test
+// fixtures, copied rather than duplicated under e2e/. National mode reads a
+// gazetteer and an address index of several comuni, municipal mode the
+// address index of Vacone alone.
+const geocoderFixtures = 'packages/geocoder/test/fixtures'
+const searchIndex: Record<Mode, string[]> = {
+  nazionale: [`${geocoderFixtures}/data/gazetteer`, `${geocoderFixtures}/data/indirizzi-index`],
+  comunale: [`${geocoderFixtures}/vacone/indirizzi-index`],
+}
+
 // Each mode is its own production build, served together with the data in
-// e2e/fixtures/data, so the tests do not read the public bucket. DuckDB
-// still downloads its extensions from extensions.duckdb.org.
+// e2e/fixtures/data (the municipal map layer) and its search index, so the
+// tests do not read the public bucket. DuckDB still downloads its
+// extensions from extensions.duckdb.org.
 function server(mode: Mode, port: number) {
   const outDir = `dist-e2e/${mode}`
   return {
     command:
       `npx vite build --outDir ${outDir} --emptyOutDir` +
       ` && cp -R e2e/fixtures/data ${outDir}/e2e-data` +
+      ` && cp -R ${searchIndex[mode].join(' ')} ${outDir}/e2e-data/` +
       ` && npx vite preview --outDir ${outDir} --port ${port} --strictPort`,
     url: `http://localhost:${port}/`,
     env: {

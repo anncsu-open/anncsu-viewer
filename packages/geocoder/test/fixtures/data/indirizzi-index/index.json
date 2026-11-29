@@ -1,0 +1,23 @@
+{
+  "release": "2026-11-02",
+  "files": {
+    "vie": {
+      "href": "./2026-11-02/vie.parquet",
+      "size": 50255,
+      "checksum": "12203b32b8bc455b0e07f03f956ddad1f8f974ac44c095ce17602ecaff9e10e6c062",
+      "rows": 430,
+      "row_groups": 7,
+      "row_group_rows": 64,
+      "footer_metadata_bytes": 12938
+    },
+    "civici": {
+      "href": "./2026-11-02/civici.parquet",
+      "size": 497205,
+      "checksum": "1220a95ed4a49dd15697856cc1fc23df72641519776a1a8554714e23af930d43bf81",
+      "rows": 10848,
+      "row_groups": 43,
+      "row_group_rows": 256,
+      "footer_metadata_bytes": 47943
+    }
+  }
+}

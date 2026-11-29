@@ -14,10 +14,35 @@ describe('useAppStore', () => {
     expect(store.queryError).toBe(false)
     expect(store.legend).toEqual([])
     expect(store.sidebarOpen).toBe(true)
-    expect(store.searchFilter).toBe('')
     expect(store.querySubmitted).toBe(false)
     expect(store.selectedCoordinates).toBeNull()
     expect(store.resetView).toBe(false)
+    expect(store.selectedBbox).toBeNull()
+  })
+
+  it('keeps no selected comune code, which nothing reads', () => {
+    const store = useAppStore()
+    expect('selectedComuneCode' in store).toBe(false)
+    expect('setSelectedComuneCode' in store).toBe(false)
+  })
+
+  it('a bbox replaces the selected point, and a point the bbox', () => {
+    const store = useAppStore()
+    store.setSelectedCoordinates([12.6, 42.3])
+    store.setSelectedBbox([12.64, 42.37, 12.65, 42.38])
+    expect(store.selectedBbox).toEqual([12.64, 42.37, 12.65, 42.38])
+    expect(store.selectedCoordinates).toBeNull()
+
+    store.setSelectedCoordinates([12.6, 42.3])
+    expect(store.selectedCoordinates).toEqual([12.6, 42.3])
+    expect(store.selectedBbox).toBeNull()
+  })
+
+  it('clearing one of them leaves the other', () => {
+    const store = useAppStore()
+    store.setSelectedBbox([12.64, 42.37, 12.65, 42.38])
+    store.setSelectedCoordinates(null)
+    expect(store.selectedBbox).toEqual([12.64, 42.37, 12.65, 42.38])
   })
 
   it('setQuery updates query', () => {
@@ -54,12 +79,6 @@ describe('useAppStore', () => {
     expect(store.sidebarOpen).toBe(false)
     store.toggleSidebar()
     expect(store.sidebarOpen).toBe(true)
-  })
-
-  it('setSearchFilter updates searchFilter', () => {
-    const store = useAppStore()
-    store.setSearchFilter('VIA ROMA 15')
-    expect(store.searchFilter).toBe('VIA ROMA 15')
   })
 
   it('setQuerySubmitted updates querySubmitted', () => {

@@ -52,7 +52,6 @@ vi.mock('@/config', () => ({
 // Mock DuckDB
 vi.mock('@/services/duckdb', () => ({
   executeQuery: vi.fn(),
-  executeQueryWithBuffers: vi.fn(),
 }))
 
 // Mock layer service
@@ -69,10 +68,7 @@ describe('Responsive layout', () => {
     setActivePinia(pinia)
     vi.clearAllMocks()
 
-    globalThis.fetch = vi.fn().mockImplementation((url: string) => {
-      if (url.includes('comuni-h3.json')) {
-        return Promise.resolve({ ok: true, json: () => Promise.resolve([]) })
-      }
+    globalThis.fetch = vi.fn().mockImplementation(() => {
       return Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) })
     }) as any
   })

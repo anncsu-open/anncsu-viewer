@@ -7,8 +7,12 @@
     "strictPropertyInitialization": false,
     "strictNullChecks": false,
     "useDefineForClassFields": false,
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@anncsu-open/geocoder": ["./packages/geocoder/src/index.ts"],
+      "@anncsu-open/geocoder/gazetteer": ["./packages/geocoder/src/gazetteer-entry.ts"],
+      "@anncsu-open/geocoder/addresses": ["./packages/geocoder/src/addresses-entry.ts"]
     }
   }
 }

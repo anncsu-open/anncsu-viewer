@@ -41,7 +41,7 @@ All data files are hosted on a public Cloudflare R2 bucket.
 **Configuration:**
 - Bucket: `anncsu-data`
 - Public URL: `https://pub-1e760dc850cb4a5aa5f8afb77713f8cd.r2.dev`
-- CORS: allows `https://anncsu-open.github.io` + `http://localhost:5173`, `Range` header required
+- CORS: answers `Access-Control-Allow-Origin: *` to any origin, with the `Range` request header allowed and `Content-Range` exposed to the page, as the range readers of PMTiles and Parquet need
 - Upload: `rclone` with `--transfers=32` for parallel uploads
 
 ### Files on R2
@@ -53,6 +53,17 @@ All data files are hosted on a public Cloudflare R2 bucket.
 | `comuni.json` | ~small | ISTAT municipality lookup (codice_istat → nome_comune) |
 | `comuni-h3.json` | ~479 KB | Municipality → H3 cells mapping (nazionale search) |
 | `tiles/h3_cell=<id>/<id>.parquet` | ~500 KB each | ~1400 H3 tile parquets (nazionale search) |
+
+## Geocoding index
+
+The geocoder package searches streets and house numbers in three Parquet files that a browser reads with range requests. They are built from `data/anncsu-indirizzi.parquet` after the main pipeline, by two scripts:
+
+- `build_geocoding_index.py` writes `gazetteer/<release>/comuni.parquet`, `indirizzi-index/<release>/vie.parquet` (one row per street) and `indirizzi-index/<release>/civici.parquet` (one row per access point), each sorted so the row-group statistics locate a comune or a street. `<release>` is the date of the ANNCSU release. `comuni.json` is regenerated before every build. PyArrow writes the files, because DuckDB does not declare the sort in the footer. `civici.parquet` has row groups of 32,768 rows, data pages of about 16 KB and at most 2,048 rows, no dictionary on `id`, `lon` and `lat`, and the page index on every column chunk, so that a client reads one street's pages instead of whole row groups (see `docs/geocoding-index-measurements.md`).
+- `check_geocoding_index.py data` opens the files and checks what a STAC validator cannot: the sort order, the sort declared in the footer, exact statistics on the search columns and the folding of the names.
+
+Next to each release folder, `index.json` records the facts a client needs: the release, and for each file its `href`, `size`, `checksum`, `rows`, `row_groups`, `row_group_rows` and `footer_metadata_bytes`. `build_catalog.py` copies them into the `collection.json` of `gazetteer` and `indirizzi-index`, so the footer is one exact range request. The Parquet files are git-ignored and `index.json` is committed.
+
+On R2 each release has its own folder under `gazetteer/` and `indirizzi-index/`. Folders are only added, with `rclone copy` (never `sync`), so an upload cannot delete another release. After a successful upload the bucket keeps the current and the previous release folders and prunes the rest. `collection.json` is uploaded by the catalog job after the Parquet, so it never points at a file that is not there yet.
 
 ## Freshness Detection Strategy
 

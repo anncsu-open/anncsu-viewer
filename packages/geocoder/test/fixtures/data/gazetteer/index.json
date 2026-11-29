@@ -1,0 +1,14 @@
+{
+  "release": "2026-11-02",
+  "files": {
+    "comuni": {
+      "href": "./2026-11-02/comuni.parquet",
+      "size": 12623,
+      "checksum": "1220aeb7d0c7c1000ed61ba00eb8aa579de574a61e8e83e94988667afe7d37d23cbf",
+      "rows": 11,
+      "row_groups": 3,
+      "row_group_rows": 4,
+      "footer_metadata_bytes": 6659
+    }
+  }
+}

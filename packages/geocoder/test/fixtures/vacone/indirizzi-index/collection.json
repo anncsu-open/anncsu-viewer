@@ -1,0 +1,79 @@
+{
+  "type": "Collection",
+  "stac_version": "1.1.0",
+  "stac_extensions": [
+    "https://raw.githubusercontent.com/anncsu-open/anncsu-viewer/main/geocoding/address-index/v0.1.0/schema.json",
+    "https://stac-extensions.github.io/file/v2.1.0/schema.json",
+    "https://stac-extensions.github.io/table/v1.2.0/schema.json"
+  ],
+  "id": "indirizzi-index",
+  "description": "Test fixture: the streets and access points of Vacone alone.",
+  "license": "CC-BY-4.0",
+  "extent": {
+    "spatial": {
+      "bbox": [
+        [
+          12.6374904,
+          42.3718414,
+          12.6596782,
+          42.3931349
+        ]
+      ]
+    },
+    "temporal": {
+      "interval": [
+        [
+          "2026-11-02T00:00:00Z",
+          null
+        ]
+      ]
+    }
+  },
+  "version": "2026-11-02",
+  "address_index:normalization": "anncsu-odonimo/1",
+  "address_index:place_column": "codice_istat",
+  "assets": {
+    "streets": {
+      "href": "./2026-11-02/vie.parquet",
+      "type": "application/vnd.apache.parquet",
+      "roles": [
+        "data",
+        "address-streets"
+      ],
+      "file:size": 6413,
+      "file:checksum": "12204b68eed95dbb48c1cb7b70c324b2a52dd54ced620d04e43cb798d3a221207e95",
+      "table:row_count": 30,
+      "address_index:sort": [
+        "codice_istat",
+        "name_norm",
+        "street_id"
+      ],
+      "address_index:row_groups": 1,
+      "address_index:row_group_rows": 64,
+      "address_index:footer_metadata_bytes": 3007
+    },
+    "access-points": {
+      "href": "./2026-11-02/civici.parquet",
+      "type": "application/vnd.apache.parquet",
+      "roles": [
+        "data",
+        "address-points"
+      ],
+      "file:size": 18795,
+      "file:checksum": "12209afae35e98ab6e71f49ef8ecfca3690d22dd7053fced57276dc86ba0da1eee68",
+      "table:row_count": 382,
+      "address_index:sort": [
+        "codice_istat",
+        "street_id",
+        "number",
+        "suffix",
+        "specificita",
+        "id"
+      ],
+      "address_index:row_groups": 2,
+      "address_index:row_group_rows": 256,
+      "address_index:footer_metadata_bytes": 3185
+    }
+  },
+  "links": []
+}

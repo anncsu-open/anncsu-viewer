@@ -9,6 +9,10 @@ on:
         description: "Make the stradario step fail, to check that the civici and the catalog still run and the run turns red"
         type: boolean
         default: false
+      index:
+        description: "Build and publish the geocoding index even when no new release was downloaded (first publication, or a re-publish)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -16,10 +20,12 @@ permissions:
 jobs:
   update-data:
     runs-on: ubuntu-latest
-    # The stradario step has continue-on-error, so its conclusion is always
-    # success. The outcome keeps the real result for the report job.
+    # The stradario and index steps have continue-on-error, so their
+    # conclusion is always success. The outcome keeps the real result for the
+    # report job.
     outputs:
       stradario: ${{ steps.stradario.outcome }}
+      index: ${{ steps.index.outcome }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -163,6 +169,80 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      # Decided before the build, so it cannot be the "Check for changes" step
+      # below, which runs after it. A new release changes the marker
+      # data/.last_remote_date; the index follows it, or the index input. The
+      # national Parquet is not a trigger: if the remote date could not be read
+      # but the download worked, update_data.py rebuilds without writing the
+      # marker, and an index built then would overwrite the live release
+      # folder. On a schedule run `inputs` is empty, so the comparison is
+      # explicit.
+      - name: Decide whether to build the geocoding index
+        id: index_plan
+        env:
+          INDEX_INPUT: ${{ inputs.index == true && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          if [ -n "$(git status --porcelain data/.last_remote_date)" ] \
+            || [ "$INDEX_INPUT" = "true" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Index Parquet files are git-ignored: they are built here, checked,
+      # and uploaded by the step further down. The two index.json files reach
+      # the commit, and so does comuni.json when ISTAT changed it: it is
+      # regenerated first because the build reads it, and a stale one would
+      # give the index old comune names.
+      # An index failure must not stop the civici: continue-on-error keeps the
+      # commit, the R2 upload and the catalog running, the next step undoes
+      # the index's files, and the report job turns the run red at the end.
+      - name: Build and check the geocoding index
+        id: index
+        if: steps.index_plan.outputs.run == 'true'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          # generate_comuni.py overwrites comuni.json. Keep the file as it
+          # is now, to put back if this step fails. scripts/update_data.py
+          # only reads comuni.json, so this copy equals HEAD's.
+          cp data/comuni.json "$RUNNER_TEMP/comuni.json.before"
+          uv run scripts/generate_comuni.py
+
+          # The marker holds the release date as YYYYMMDD.
+          stamp=$(tr -d '[:space:]' < data/.last_remote_date)
+          if ! [[ "$stamp" =~ ^[0-9]{8}$ ]]; then
+            echo "::error::data/.last_remote_date is not YYYYMMDD: '$stamp'"
+            exit 1
+          fi
+          release="${stamp:0:4}-${stamp:4:2}-${stamp:6:2}"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
+          uv run scripts/build_geocoding_index.py \
+            --input data/anncsu-indirizzi.parquet \
+            --comuni data/comuni.json \
+            --out data \
+            --release "$release"
+          uv run scripts/check_geocoding_index.py data
+
+      # A failed index step may have left a new index.json or a half-written
+      # comuni.json. Put them back so the civici commit and upload are what
+      # they were before the index existed, and no index.json points at
+      # Parquet that never reached R2. comuni.json goes back to the copy the
+      # index step took before generate_comuni.py overwrote it. That copy
+      # equals HEAD's file, because scripts/update_data.py only reads it.
+      - name: Discard the files of a failed index build
+        if: steps.index.outcome == 'failure'
+        run: |
+          set -euo pipefail
+          git restore --source=HEAD --staged --worktree -- \
+            data/gazetteer/index.json data/indirizzi-index/index.json
+          # No snapshot: comuni.json was never overwritten, so skip the cp.
+          if [ -f "$RUNNER_TEMP/comuni.json.before" ]; then
+            cp "$RUNNER_TEMP/comuni.json.before" data/comuni.json
+          fi
+
       - name: Check for changes
         id: changes
         run: |
@@ -176,6 +256,55 @@ jobs:
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
+
+      # Before the commit, like the stradario: index.json must never point at
+      # Parquet that is not on R2. Its condition is the plan, not
+      # steps.changes: on a first publication the committed index.json can be
+      # identical to the one built here, git sees no change, and the Parquet
+      # still has to go up.
+      - name: Upload the geocoding index to Cloudflare R2
+        if: steps.index_plan.outputs.run == 'true' && steps.index.outcome == 'success'
+        env:
+          RELEASE: ${{ steps.index.outputs.release }}
+          RCLONE_CONFIG_R2_TYPE: s3
+          RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+          RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          RCLONE_CONFIG_R2_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+          RCLONE_CONFIG_R2_ACL: private
+          RCLONE_CONFIG_R2_NO_CHECK_BUCKET: "true"
+        run: |
+          set -euo pipefail
+          : "${RELEASE:?}"
+          for collection in gazetteer indirizzi-index; do
+            # copy, never sync: the target is the release folder itself, and
+            # copy leaves anything already on R2 alone, so nothing is deleted
+            # here. Old releases go only through the prune below.
+            rclone copy "data/$collection/$RELEASE/" \
+              "r2:anncsu-data/$collection/$RELEASE/" -P
+          done
+
+          # Keep the current and the previous release. Reached only when both
+          # copies succeeded: a failed upload never prunes anything.
+          for collection in gazetteer indirizzi-index; do
+            # rclone exits 3 when the folder does not exist. After the copy it
+            # does, but a listing that fails that way must read as empty, not
+            # stop the run. Any other failure still stops it.
+            status=0
+            listing=$(rclone lsf --dirs-only "r2:anncsu-data/$collection/") || status=$?
+            if [ "$status" -ne 0 ] && [ "$status" -ne 3 ]; then
+              echo "::error::rclone lsf failed for $collection (exit $status)"
+              exit "$status"
+            fi
+            if [ "$status" -eq 3 ]; then listing=""; fi
+
+            stale=$(printf '%s\n' "$listing" \
+              | uv run scripts/index_releases.py prune --current "$RELEASE")
+            for folder in $stale; do
+              echo "Deleting r2:anncsu-data/$collection/$folder/"
+              rclone purge "r2:anncsu-data/$collection/$folder/"
+            done
+          done
 
       - name: Commit updated data
         if: steps.changes.outputs.changed == 'true'
@@ -220,16 +349,26 @@ jobs:
       contents: write
     uses: ./.github/workflows/build-catalog.yml
     with:
-      force_upload: false
+      # The first publication can leave the collections byte-identical to the
+      # committed ones, so git sees no change and nothing would upload.
+      # Not after a failed index: the restored index.json would point at
+      # Parquet that never reached R2.
+      force_upload: ${{ inputs.index == true && needs.update-data.outputs.index != 'failure' }}
     secrets: inherit
 
-  # Turns the run red after the catalog if the stradario step failed, so the
-  # failure is never silent and never holds back the civici catalog.
+  # Turns the run red after the catalog if the stradario or index step failed,
+  # so the failure is never silent and never holds back the civici catalog.
   report:
     needs: [update-data, catalog]
-    if: always() && needs.update-data.outputs.stradario == 'failure'
+    if: >-
+      always() && (needs.update-data.outputs.stradario == 'failure'
+      || needs.update-data.outputs.index == 'failure')
     runs-on: ubuntu-latest
     steps:
-      - run: |
-          echo "::error::The stradario step failed. Read the update-data job log for the error."
-          exit 1
+      - name: Report the stradario failure
+        if: needs.update-data.outputs.stradario == 'failure'
+        run: echo "::error::The stradario step failed. Read the update-data job log for the error."
+      - name: Report the index failure
+        if: needs.update-data.outputs.index == 'failure'
+        run: echo "::error::The geocoding index step failed. Its files were discarded and nothing of it was uploaded. Read the update-data job log for the error. Dispatch update-data with index=true to publish it."
+      - run: exit 1

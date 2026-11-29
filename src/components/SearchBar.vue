@@ -1,16 +1,14 @@
 <script setup lang="ts">
-import { ref, onMounted, watch, nextTick } from 'vue'
-import { useAppStore } from '@/store/app.store.ts'
-import { storeToRefs } from 'pinia'
+import { ref, reactive, computed, onMounted, nextTick } from 'vue'
+import { useAppStore, type Bbox } from '@/store/app.store.ts'
+import type { Address, InComune, Place, Street, Suggestion } from '@anncsu-open/geocoder'
+import type { Addresses } from '@anncsu-open/geocoder/addresses'
 import { anncsuAddressesQuery } from '@/services/queries.ts'
-import { executeQuery, executeQueryWithBuffers } from '@/services/duckdb.ts'
-import { searchAddresses, SearchCache } from '@/services/search.ts'
-import { detectQueryType } from '@/services/smartGeocode.ts'
+import { getGeocoder, getMunicipalAddresses } from '@/services/geocoder.ts'
+import { useSearch } from '@/composables/useSearch.ts'
 import { appConfig } from '@/config'
-import type { Feature, Point } from 'geojson'
 
 const store = useAppStore()
-const { searchFilter } = storeToRefs(store)
 
 const dataBase =
   import.meta.env.MODE === 'production'
@@ -19,311 +17,300 @@ const dataBase =
 
 const addressesParquet = `read_parquet('${dataBase}/anncsu-indirizzi.parquet')`
 
-interface AddressEntry {
-  name: string
-  coordinates: [number, number]
-}
-
-interface ComuneEntry {
-  nome: string
-  codiceIstat: string
-  h3Cells: string[]
-}
-
-const addressList = ref<AddressEntry[]>([])
-const filteredAddresses = ref<AddressEntry[]>([])
-const showAutocomplete = ref(false)
-const searchCache = new SearchCache<AddressEntry[]>()
 const unifiedInputRef = ref<HTMLInputElement | null>(null)
 const inputFocused = ref(false)
 
-// Nazionale mode state
+// Search state, shared by both modes
+interface ComuneChip {
+  nome: string
+  codiceIstat: string
+  /** Where clearing the field takes the map; null until it is known. */
+  bbox: Bbox | null
+}
+
+/** The first street of a combined search, shown with a preview of its numbers. */
+interface StreetPreview {
+  type: 'preview'
+  street: Street & InComune
+  entries: Address[]
+}
+
+/** How many numbers of a chosen street were left out of the list. */
+interface MoreNumbers {
+  type: 'more'
+  count: number
+}
+
+type Row = Suggestion | Street | Address | StreetPreview | MoreNumbers
+
+const PREVIEW_NUMBERS = 3
+// A long street has thousands of numbers; typing a digit narrows them.
+const MAX_NUMBERS = 50
+
 const unifiedSearch = ref('')
-const comuniList = ref<ComuneEntry[]>([])
-const filteredComuni = ref<ComuneEntry[]>([])
-const showSuggestions = ref(false)
-const selectedComune = ref<ComuneEntry | null>(null)
-const suggestionType = ref<'comuni' | 'addresses' | 'combined' | null>(null)
+const selectedComune = ref<ComuneChip | null>(null)
+const listOpen = ref(false)
+// The street whose numbers are listed while the field holds its name and the
+// trailing space; typing anything else searches the text as usual.
+let chosenStreet: Street | null = null
 
-// Combined suggestion state
-const combinedSuggestion = ref<{ comune: ComuneEntry; address: string } | null>(null)
-const combinedPreview = ref<AddressEntry[]>([])
-const combinedTotalCount = ref(0)
+const {
+  results: rows,
+  loading: searchLoading,
+  error: searchError,
+  search,
+  cancel,
+} = useSearch<Row>(runSearch)
 
-// Pre-fetch state: track which comune's tiles are being/have been loaded
-const prefetchedComune = ref<string | null>(null)
-const prefetchLoading = ref(false)
+const showSuggestions = computed(
+  () =>
+    listOpen.value &&
+    (rows.value.length > 0 || searchLoading.value || searchError.value !== null),
+)
 
-function transformQuery(filter?: string, codiceIstat?: string): string {
-  if (filter) {
-    const parts = filter.trim().split(/\s+/)
-    const civico = parts[parts.length - 1]
-    const odonimo = parts.slice(0, -1).join(' ').toUpperCase()
+// The comune and the street are read before the first await, so each search
+// answers for the state of the keystroke that started it.
+async function runSearch(text: string, signal: AbortSignal): Promise<Row[]> {
+  if (!appConfig.isNazionale) return runMunicipalSearch(text, signal)
+  const comune = selectedComune.value
+  const street = chosenStreet
+  const { geocoder, addresses } = await getGeocoder()
+  signal.throwIfAborted()
 
-    let whereClause = `UPPER(ODONIMO) = '${odonimo}' AND CAST(CIVICO AS VARCHAR) = '${civico}'`
-    if (codiceIstat) {
-      whereClause += ` AND CODICE_ISTAT = '${codiceIstat}'`
-    }
-
-    return anncsuAddressesQuery.replace(
-      'FROM addresses',
-      `FROM (SELECT * FROM ${addressesParquet} WHERE ${whereClause}) as addresses`,
-    )
+  if (street && text === streetFieldText(street)) {
+    return listNumbers(addresses, street, signal)
   }
+  if (comune) return addresses.suggest(comune.codiceIstat, text, { signal })
 
-  if (codiceIstat) {
-    return anncsuAddressesQuery.replace(
-      'FROM addresses',
-      `FROM (SELECT * FROM ${addressesParquet} WHERE CODICE_ISTAT = '${codiceIstat}') as addresses`,
-    )
-  }
-
-  return anncsuAddressesQuery.replace('FROM addresses', `FROM ${addressesParquet} as addresses`)
+  const found = await geocoder.suggest(text, { signal })
+  const [first, ...rest] = found
+  if (first?.type !== 'street') return found
+  // The block shows as soon as the streets are known. Its numbers fill in
+  // when the lookup returns, unless a newer search has replaced this one.
+  const preview = reactive<StreetPreview>({ type: 'preview', street: first, entries: [] })
+  addresses
+    .lookup({ codiceIstat: first.codiceIstat, streetId: first.streetId }, { signal })
+    .then((numbers) => {
+      if (!signal.aborted) preview.entries = onePerLabel(numbers).slice(0, PREVIEW_NUMBERS)
+    })
+    // Without its preview the block still offers the street.
+    .catch(() => {})
+  return [preview, ...rest]
 }
 
-function toAddressEntries(features: Feature[]): AddressEntry[] {
+// Inside the one comune of a municipal index the flow is the same as with a
+// chip in national mode: streets first, then the numbers of the chosen one.
+async function runMunicipalSearch(text: string, signal: AbortSignal): Promise<Row[]> {
+  const street = chosenStreet
+  const { addresses, codiceIstat } = await getMunicipalAddresses()
+  signal.throwIfAborted()
+  if (street && text === streetFieldText(street)) return listNumbers(addresses, street, signal)
+  return addresses.suggest(codiceIstat, text, { signal })
+}
+
+async function listNumbers(
+  addresses: Addresses,
+  street: Street,
+  signal: AbortSignal,
+): Promise<Row[]> {
+  const found = await addresses.lookup(
+    { codiceIstat: street.codiceIstat, streetId: street.streetId },
+    { signal },
+  )
+  const numbers = onePerLabel([...found].sort(byNumber))
+  if (numbers.length <= MAX_NUMBERS) return numbers
+  const more: MoreNumbers = { type: 'more', count: numbers.length - MAX_NUMBERS }
+  return [...numbers.slice(0, MAX_NUMBERS), more]
+}
+
+// Number first, then the plain one before its suffixed forms (2, 2/A, 2/B),
+// then black before red. Kilometre marks have no number and come last.
+function byNumber(a: Address, b: Address): number {
+  if (a.number === null || b.number === null) {
+    if (a.number !== b.number) return a.number === null ? 1 : -1
+    return (a.metrico ?? '').localeCompare(b.metrico ?? '', 'it', { numeric: true })
+  }
+  if (a.number !== b.number) return a.number - b.number
+  const sa = a.suffix?.trim() ?? ''
+  const sb = b.suffix?.trim() ?? ''
+  if (sa !== sb) {
+    if (!sa || !sb) return sa ? 1 : -1
+    return sa.localeCompare(sb, 'it', { numeric: true })
+  }
+  return Number(isRed(a)) - Number(isRed(b))
+}
+
+function isRed(address: Address): boolean {
+  return ['R', 'ROSSO'].includes(address.specificita?.trim().toUpperCase() ?? '')
+}
+
+// lookup returns every access point, and two of them can share a label.
+function onePerLabel(found: Address[]): Address[] {
   const seen = new Set<string>()
-  return features
-    .map((f) => {
-      const name = (f.properties as any).name as string
-      const coordinates = (f.geometry as Point).coordinates as [number, number]
-      return { name, coordinates }
+  return found.filter((address) => !seen.has(address.label) && seen.add(address.label))
+}
+
+// What a chosen result writes into the field, which is also the next query.
+// It is built from the result's fields and never from its label: a label can
+// carry the range that tells two streets of one name apart, " (1–22)", and a
+// combined result's label ends with its comune. "Forse cercavi" is drawn
+// beside the label and is never part of it. The number follows the package's
+// labels: "12", "12/A", "10 rosso", "km 8346".
+function streetFieldText(street: Street): string {
+  return `${street.name} `
+}
+
+function addressFieldText(address: Address): string {
+  const suffix = address.suffix?.trim()
+  const red = isRed(address)
+  const where =
+    address.number !== null
+      ? `${address.number}${suffix ? `/${suffix}` : ''}${red ? ' rosso' : ''}`
+      : address.metrico !== null
+        ? `km ${address.metrico}`
+        : ''
+  return where ? `${address.street} ${where}` : address.street
+}
+
+// The name typed had a typo, in the result itself or in the comune named with it.
+function isCorrected(result: Suggestion | Street | Address): boolean {
+  return (
+    result.rank.matchClass === 'fuzzy' ||
+    ('comuneMatch' in result && result.comuneMatch.matchClass === 'fuzzy')
+  )
+}
+
+function onUnifiedInput(event: Event) {
+  unifiedSearch.value = (event.target as HTMLInputElement).value
+  listOpen.value = true
+  // In the same handler and with no debounce: see useSearch.
+  search(unifiedSearch.value.trim() ? unifiedSearch.value : '')
+}
+
+// The rows found before belong to another comune, or to none, so they go.
+function setComune(nome: string, codiceIstat: string, bbox: Bbox | null) {
+  selectedComune.value = { nome, codiceIstat, bbox }
+  search('')
+}
+
+// A street or address of geocoder.suggest carries comuneMatch and the comune
+// the text named, which becomes the chip before the selection is applied.
+function isCombined<T extends Street | Address>(result: T): result is T & InComune {
+  return 'comuneMatch' in result
+}
+
+// The result does not carry the comune's bbox: the gazetteer gives it.
+function setComuneOf(result: (Street | Address) & InComune) {
+  const code = result.codiceIstat
+  setComune(result.comune, code, null)
+  getGeocoder()
+    .then(({ gazetteer }) => gazetteer.get(code))
+    .then((place) => {
+      const chip = selectedComune.value
+      if (place && chip?.codiceIstat === code) chip.bbox = [...place.bbox] as Bbox
     })
-    .filter((entry) => {
-      if (!entry.name || seen.has(entry.name)) return false
-      seen.add(entry.name)
-      return true
-    })
-    .sort((a, b) => a.name.localeCompare(b.name))
+    // Without the bbox, clearing the field shows Italy as before.
+    .catch(() => {})
 }
 
-// The cache is keyed by the text alone, so its results hold for one list:
-// a search typed while the list was loading would otherwise stay empty.
-function setAddressList(entries: AddressEntry[]) {
-  searchCache.clear()
-  addressList.value = entries
-}
-
-async function loadComuni() {
-  try {
-    const response = await fetch(`${dataBase}/comuni-h3.json`)
-    const data: { codice_istat: string; nome_comune: string; h3_cells: string[] }[] = await response.json()
-    comuniList.value = data.map((d) => ({
-      nome: d.nome_comune,
-      codiceIstat: d.codice_istat,
-      h3Cells: d.h3_cells,
-    }))
-  } catch (error) {
-    console.error('Error loading comuni:', error)
-  }
-}
-
-function searchComuni(search: string): ComuneEntry[] {
-  if (search.length < 2) return []
-  const upper = search.toUpperCase()
-  const filtered = comuniList.value.filter((c) => c.nome.toUpperCase().includes(upper))
-
-  // Rank by similarity: exact match first, then starts-with, then Jaccard
-  filtered.sort((a, b) => {
-    const aUpper = a.nome.toUpperCase()
-    const bUpper = b.nome.toUpperCase()
-    const aExact = aUpper === upper
-    const bExact = bUpper === upper
-    if (aExact !== bExact) return aExact ? -1 : 1
-    const aStarts = aUpper.startsWith(upper)
-    const bStarts = bUpper.startsWith(upper)
-    if (aStarts !== bStarts) return aStarts ? -1 : 1
-    // Shorter names rank higher (closer match)
-    return a.nome.length - b.nome.length
-  })
-
-  return filtered.slice(0, 10)
-}
-
-async function loadH3Tiles(h3Cells: string[]): Promise<ArrayBuffer[]> {
-  const buffers: ArrayBuffer[] = []
-  for (const cell of h3Cells) {
-    try {
-      const url = `${dataBase}/tiles/h3_cell=${cell}/${cell}.parquet`
-      const response = await fetch(url)
-      if (response.ok) {
-        buffers.push(await response.arrayBuffer())
-      }
-    } catch {
-      // Skip missing tiles
-    }
-  }
-  return buffers
-}
-
-async function loadAddressesForComune(comune: ComuneEntry) {
-  store.setQueryLoading(true)
-
-  try {
-    // Download H3 tiles for this comune
-    const buffers = await loadH3Tiles(comune.h3Cells)
-    if (buffers.length === 0) {
-      console.error('No H3 tiles found for comune:', comune.nome)
-      store.setQueryLoading(false)
-      return
-    }
-
-    // One name per downloaded tile: loadH3Tiles skips the missing ones, and
-    // naming them would make DuckDB read a file it never received.
-    const tileNames = buffers.map((_, i) => `tile_${i}.parquet`)
-    const unionQuery = tileNames.map((name) => `SELECT * FROM read_parquet('${name}')`).join(' UNION ALL ')
-
-    const loadQuery = anncsuAddressesQuery.replace(
-      'FROM addresses',
-      `FROM (${unionQuery}) as addresses WHERE CODICE_ISTAT = '${comune.codiceIstat}'`,
-    )
-
-    const data = await executeQueryWithBuffers(loadQuery, buffers, tileNames)
-    if (data) {
-      setAddressList(toAddressEntries(data.features))
-    }
-  } catch (error) {
-    console.error('Error loading addresses for comune:', error)
-  }
-
-  store.setQueryLoading(false)
-}
-
-let prefetchPromise: Promise<void> | null = null
-
-async function prefetchComune(comune: ComuneEntry): Promise<void> {
-  // Already loaded for this comune
-  if (prefetchedComune.value === comune.codiceIstat && !prefetchLoading.value) return
-
-  // Already loading for this comune — return existing promise
-  if (prefetchLoading.value && prefetchedComune.value === comune.codiceIstat && prefetchPromise) {
-    return prefetchPromise
-  }
-
-  prefetchLoading.value = true
-  prefetchedComune.value = comune.codiceIstat
-  searchCache.clear()
-
-  prefetchPromise = loadAddressesForComune(comune).finally(() => {
-    prefetchLoading.value = false
-  })
-
-  return prefetchPromise
-}
-
-async function selectComune(comune: ComuneEntry) {
+function choosePlace(place: Place) {
   cancelBlur()
-  selectedComune.value = comune
+  setComune(place.name, place.featureId, [...place.bbox] as Bbox)
+  store.setSelectedBbox([...place.bbox] as Bbox)
+  chosenStreet = null
   unifiedSearch.value = ''
-  showSuggestions.value = false
-  searchCache.clear()
-
-  // Wait for prefetch if in progress, otherwise load fresh
-  if (prefetchLoading.value && prefetchedComune.value === comune.codiceIstat && prefetchPromise) {
-    await prefetchPromise
-  } else if (prefetchedComune.value !== comune.codiceIstat || addressList.value.length === 0) {
-    await loadAddressesForComune(comune)
-    prefetchedComune.value = comune.codiceIstat
-  }
-
-  // Restore focus on input
   nextTick(() => unifiedInputRef.value?.focus())
 }
 
-async function selectCombined(comune: ComuneEntry, address: string) {
+function chooseStreet(street: Street) {
   cancelBlur()
-  selectedComune.value = comune
-  showSuggestions.value = false
-
-  // Use prefetched data if available
-  if (prefetchedComune.value !== comune.codiceIstat) {
-    searchCache.clear()
-    await loadAddressesForComune(comune)
-    prefetchedComune.value = comune.codiceIstat
-  }
-
-  // Set the address part and search
-  unifiedSearch.value = address
-
-  const results = searchAddresses(addressList.value, address, 10)
-  searchCache.set(address, results)
-
-  if (results.length > 0) {
-    filteredAddresses.value = results
-    suggestionType.value = 'addresses'
-    showSuggestions.value = true
-  }
-
-  // Restore focus on input
+  if (isCombined(street)) setComuneOf(street)
+  chosenStreet = street
+  unifiedSearch.value = streetFieldText(street)
+  listOpen.value = true
+  store.setSelectedBbox([...street.bbox] as Bbox)
+  // The street rows are of no use now: drop them so the loading line shows.
+  rows.value = []
+  search(unifiedSearch.value)
   nextTick(() => unifiedInputRef.value?.focus())
+}
+
+function chooseAddress(address: Address) {
+  if (isCombined(address)) setComuneOf(address)
+  chosenStreet = null
+  unifiedSearch.value = addressFieldText(address)
+  listOpen.value = false
+  cancel()
+  store.setSelectedCoordinates([...address.point] as [number, number])
+}
+
+function chooseResult(result: Street | Address) {
+  if (result.type === 'street') chooseStreet(result)
+  else chooseAddress(result)
+}
+
+function clearField() {
+  chosenStreet = null
+  unifiedSearch.value = ''
+  listOpen.value = false
+  search('')
+  store.setSelectedCoordinates(null)
+  store.setSelectedBbox(null)
 }
 
 function clearComune() {
   selectedComune.value = null
-  unifiedSearch.value = ''
-  setAddressList([])
-  filteredAddresses.value = []
-  showSuggestions.value = false
-  onClear()
+  clearField()
+  store.triggerResetView()
 }
 
+// With a comune chosen, clearing empties the field, keeps the comune and
+// shows it on the map, or Italy while its bbox is not known.
 function clearAll() {
-  if (selectedComune.value) {
-    // Clear only address search, keep comune
-    unifiedSearch.value = ''
-    filteredAddresses.value = []
-    showSuggestions.value = false
-    store.setSelectedCoordinates(null)
-    store.triggerResetView()
-  } else {
+  const comune = selectedComune.value
+  if (!comune) {
     clearComune()
+    return
   }
+  clearField()
+  if (comune.bbox) store.setSelectedBbox([...comune.bbox] as Bbox)
+  else store.triggerResetView()
 }
 
-onMounted(async () => {
+// The one query of the municipal map layer. It is built from the configured
+// data URL alone: nothing typed or chosen is put into SQL.
+const layerQuery = anncsuAddressesQuery.replace(
+  'FROM addresses',
+  `FROM ${addressesParquet} as addresses`,
+)
+
+onMounted(() => {
   if (appConfig.isNazionale) {
-    await loadComuni()
     store.setQueryLoading(false)
     return
   }
-
-  // Comunale mode: load all addresses for autocomplete
+  // The map draws the layer and clears the loading flag. The search never
+  // touches the query, so a failed address index leaves the layer working.
   store.setQueryLoading(true)
-  store.setQuery(transformQuery())
-
-  try {
-    const loadQuery = anncsuAddressesQuery.replace(
-      'FROM addresses',
-      `FROM ${addressesParquet} as addresses`,
-    )
-    const data = await executeQuery(loadQuery)
-    if (data) {
-      setAddressList(toAddressEntries(data.features))
-    }
-  } catch (error) {
-    console.error('Error loading addresses:', error)
-  }
+  store.setQuery(layerQuery)
 })
 
 let blurTimeout: number | null = null
 
 function onFocus() {
   inputFocused.value = true
-  if (appConfig.isNazionale) {
-    showSuggestions.value =
-      filteredComuni.value.length > 0 ||
-      filteredAddresses.value.length > 0 ||
-      combinedSuggestion.value !== null
-  } else {
-    showAutocomplete.value = filteredAddresses.value.length > 0
-  }
+  listOpen.value = true
+  // Loads the package and opens the collections while the user starts
+  // typing. A failed open is not cached: the first search tries again and
+  // shows the error.
+  const opened = appConfig.isNazionale ? getGeocoder() : getMunicipalAddresses()
+  opened.catch(() => {})
 }
 
 function onBlur() {
   inputFocused.value = false
   blurTimeout = window.setTimeout(() => {
-    showSuggestions.value = false
-    showAutocomplete.value = false
+    listOpen.value = false
     blurTimeout = null
   }, 200)
 }
@@ -335,157 +322,11 @@ function cancelBlur() {
   }
 }
 
-// Unified search (nazionale mode)
-function updateUnifiedSuggestions(newValue: string) {
-  if (newValue.length < 2) {
-    showSuggestions.value = false
-    filteredComuni.value = []
-    filteredAddresses.value = []
-    combinedSuggestion.value = null
-    suggestionType.value = null
-    return
-  }
-
-  if (selectedComune.value) {
-    // Comune already selected — search addresses
-    const cached = searchCache.get(newValue)
-    let results: AddressEntry[]
-    if (cached) {
-      results = cached
-    } else {
-      results = searchAddresses(addressList.value, newValue, 10)
-      searchCache.set(newValue, results)
-    }
-
-    filteredAddresses.value = results
-    suggestionType.value = 'addresses'
-    showSuggestions.value = filteredAddresses.value.length > 0
-    return
-  }
-
-  // No comune selected — detect query type
-  const comuniInfo = comuniList.value.map((c) => ({ nome: c.nome, codiceIstat: c.codiceIstat }))
-  const detection = detectQueryType(newValue, comuniInfo)
-
-  if (detection.type === 'combined' && detection.comune) {
-    const fullComune = comuniList.value.find((c) => c.codiceIstat === detection.comune!.codiceIstat)
-    if (fullComune) {
-      const addr = detection.address || ''
-      combinedSuggestion.value = { comune: fullComune, address: addr }
-      suggestionType.value = 'combined'
-      showSuggestions.value = true
-
-      // Build preview: use already-loaded data or wait for prefetch
-      const tilesReady = prefetchedComune.value === fullComune.codiceIstat && !prefetchLoading.value && addressList.value.length > 0
-
-      if (tilesReady) {
-        // Tiles already loaded — build preview immediately
-        if (addr.length >= 2) {
-          const results = searchAddresses(addressList.value, addr, 10)
-          combinedPreview.value = results.slice(0, 4)
-          combinedTotalCount.value = results.length
-        } else {
-          combinedPreview.value = []
-          combinedTotalCount.value = addressList.value.length
-        }
-      } else {
-        // Tiles not ready — start prefetch, show preview when done
-        combinedPreview.value = []
-        combinedTotalCount.value = 0
-        prefetchComune(fullComune).then(() => {
-          if (combinedSuggestion.value?.comune.codiceIstat === fullComune.codiceIstat) {
-            const currentAddr = combinedSuggestion.value.address
-            if (currentAddr && currentAddr.length >= 2) {
-              const results = searchAddresses(addressList.value, currentAddr, 10)
-              combinedPreview.value = results.slice(0, 4)
-              combinedTotalCount.value = results.length
-            } else {
-              combinedPreview.value = []
-              combinedTotalCount.value = addressList.value.length
-            }
-          }
-        })
-      }
-      return
-    }
-  }
-
-  // Check for trailing comma: "Vacone," — pre-fetch tiles
-  const commaTrailing = newValue.match(/^(.+?)\s*,\s*$/)
-  if (commaTrailing) {
-    const comunePart = commaTrailing[1].trim()
-    const comuneInfo = comuniList.value.find((c) => c.nome.toUpperCase() === comunePart.toUpperCase())
-    if (comuneInfo) {
-      prefetchComune(comuneInfo)
-    }
-  }
-
-  // Default: search comuni (strip trailing comma for search)
-  const searchText = newValue.replace(/,\s*$/, '').trim()
-  filteredComuni.value = searchComuni(searchText)
-  combinedSuggestion.value = null
-  combinedPreview.value = []
-  combinedTotalCount.value = 0
-  suggestionType.value = 'comuni'
-  showSuggestions.value = filteredComuni.value.length > 0
-}
-
-// Filter addresses with multi-term matching + Jaccard similarity ranking (LRU cached)
-function updateAddressSuggestions(newValue: string) {
-  if (newValue.length >= 2) {
-    const cached = searchCache.get(newValue)
-    if (cached) {
-      filteredAddresses.value = cached
-    } else {
-      const results = searchAddresses(addressList.value, newValue, 10)
-      searchCache.set(newValue, results)
-      filteredAddresses.value = results
-    }
-    showAutocomplete.value = filteredAddresses.value.length > 0
-  } else {
-    showAutocomplete.value = false
-    filteredAddresses.value = []
-  }
-}
-
-watch(unifiedSearch, (newValue) => {
-  if (appConfig.isNazionale) updateUnifiedSuggestions(newValue)
-})
-
-watch(searchFilter, (newValue) => {
-  if (!appConfig.isNazionale) updateAddressSuggestions(newValue)
-})
-
-// The comuni and the addresses arrive after the page and the comune, and the
-// text may come first: search it again when they arrive, unless the user has
-// left the input.
-watch([comuniList, addressList], () => {
-  if (!inputFocused.value) return
-  if (appConfig.isNazionale) updateUnifiedSuggestions(unifiedSearch.value)
-  else updateAddressSuggestions(searchFilter.value)
-})
-
-function selectAddress(entry: AddressEntry) {
-  if (appConfig.isNazionale) {
-    unifiedSearch.value = entry.name
-    showSuggestions.value = false
-  } else {
-    store.setSearchFilter(entry.name)
-    showAutocomplete.value = false
-  }
-  store.setSelectedCoordinates(entry.coordinates)
-  store.setQueryLoading(true)
-  store.setQuery(transformQuery(entry.name, selectedComune.value?.codiceIstat))
-}
-
+// The same field, rows and choices as national mode, without the chip: the
+// comune is fixed. Clearing shows the whole layer again.
 function onClear() {
-  store.setSearchFilter('')
-  store.setSelectedCoordinates(null)
+  clearField()
   store.triggerResetView()
-  if (!appConfig.isNazionale) {
-    store.setQueryLoading(true)
-    store.setQuery(transformQuery())
-  }
 }
 </script>
 
@@ -535,7 +376,8 @@ function onClear() {
             ref="unifiedInputRef"
             data-testid="unified-search-input"
             type="text"
-            v-model="unifiedSearch"
+            :value="unifiedSearch"
+            @input="onUnifiedInput"
             @focus="onFocus"
             @blur="onBlur"
             :placeholder="selectedComune ? 'es. VIA ROMA 15' : 'es. Vacone o Vacone Via Roma 15'"
@@ -558,76 +400,102 @@ function onClear() {
             v-if="showSuggestions"
             class="absolute top-full z-10 mt-1 max-h-60 w-full overflow-y-auto rounded bg-white shadow-lg ring-1 ring-gray-200"
           >
-            <!-- Combined suggestion with address preview -->
             <div
-              v-if="suggestionType === 'combined' && combinedSuggestion"
-              data-testid="combined-suggestion"
-              @click="selectCombined(combinedSuggestion.comune, combinedSuggestion.address)"
-              class="cursor-pointer border-b border-gray-100 px-4 py-3 text-sm transition-colors hover:bg-primary/10"
+              v-if="searchError"
+              data-testid="search-error"
+              class="border-b border-gray-100 px-4 py-3 text-sm text-secondary last:border-b-0"
             >
-              <div class="flex items-center gap-2">
-                <svg class="h-4 w-4 flex-shrink-0 text-primary" fill="currentColor" viewBox="0 0 20 20">
-                  <path fill-rule="evenodd" d="M4 4a2 2 0 012-2h8a2 2 0 012 2v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4zm3 1h2v2H7V5zm2 4H7v2h2V9zm2-4h2v2h-2V5zm2 4h-2v2h2V9z" clip-rule="evenodd" />
-                </svg>
-                <span class="font-semibold text-primary">{{ combinedSuggestion.comune.nome }}</span>
-                <span class="text-secondary">→</span>
-                <span>{{ combinedSuggestion.address }}</span>
-                <span v-if="prefetchLoading" class="ml-auto text-xs text-secondary">caricamento...</span>
-              </div>
-              <!-- Address previews -->
-              <div v-if="combinedPreview.length > 0" class="ml-6 mt-1.5 space-y-0.5">
-                <div
-                  v-for="(entry, index) in combinedPreview"
-                  :key="index"
-                  data-testid="address-preview"
-                  class="flex items-center gap-1.5 text-xs text-secondary"
-                >
-                  <svg class="h-3 w-3 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M15 10.5a3 3 0 11-6 0 3 3 0 016 0z" />
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1115 0z" />
-                  </svg>
-                  {{ entry.name }}
-                </div>
-                <div
-                  v-if="combinedTotalCount > combinedPreview.length"
-                  data-testid="more-results"
-                  class="ml-4.5 text-xs italic text-secondary"
-                >
-                  ... e altri {{ combinedTotalCount - combinedPreview.length }} risultati
-                </div>
-              </div>
+              {{ searchError }}
+            </div>
+            <div
+              v-if="searchLoading && rows.length === 0"
+              data-testid="search-loading"
+              class="px-4 py-3 text-sm italic text-secondary"
+            >
+              caricamento...
             </div>
 
-            <!-- Comune suggestions -->
-            <template v-if="suggestionType === 'comuni'">
+            <template v-for="(row, index) in rows" :key="index">
+              <!-- Combined suggestion with a preview of the street's numbers -->
               <div
-                v-for="(comune, index) in filteredComuni"
-                :key="index"
+                v-if="row.type === 'preview'"
+                data-testid="combined-suggestion"
+                @click="chooseStreet(row.street)"
+                class="cursor-pointer border-b border-gray-100 px-4 py-3 text-sm transition-colors hover:bg-primary/10"
+              >
+                <div class="flex items-center gap-2">
+                  <svg class="h-4 w-4 flex-shrink-0 text-primary" fill="currentColor" viewBox="0 0 20 20">
+                    <path fill-rule="evenodd" d="M4 4a2 2 0 012-2h8a2 2 0 012 2v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4zm3 1h2v2H7V5zm2 4H7v2h2V9zm2-4h2v2h-2V5zm2 4h-2v2h2V9z" clip-rule="evenodd" />
+                  </svg>
+                  <span v-if="isCorrected(row.street)" class="text-xs text-secondary">Forse cercavi</span>
+                  <span class="font-semibold text-primary">{{ row.street.comune }}</span>
+                  <span class="text-secondary">→</span>
+                  <span>{{ row.street.name }}</span>
+                </div>
+                <!-- Address previews -->
+                <div v-if="row.entries.length > 0" class="ml-6 mt-1.5 space-y-0.5">
+                  <div
+                    v-for="entry in row.entries"
+                    :key="entry.id"
+                    data-testid="address-preview"
+                    class="flex items-center gap-1.5 text-xs text-secondary"
+                  >
+                    <svg class="h-3 w-3 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M15 10.5a3 3 0 11-6 0 3 3 0 016 0z" />
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1115 0z" />
+                    </svg>
+                    {{ entry.label }}
+                    <span v-if="entry.outOfBounds">posizione fuori dal comune</span>
+                  </div>
+                  <div
+                    v-if="row.street.numbers > row.entries.length"
+                    data-testid="more-results"
+                    class="ml-4.5 text-xs italic text-secondary"
+                  >
+                    ... e altri {{ row.street.numbers - row.entries.length }} risultati
+                  </div>
+                </div>
+              </div>
+
+              <!-- Comune suggestion -->
+              <div
+                v-else-if="row.type === 'place'"
                 data-testid="comune-suggestion"
-                @click="selectComune(comune)"
+                @click="choosePlace(row)"
                 class="flex cursor-pointer items-center gap-2 border-b border-gray-100 px-4 py-3 text-sm transition-colors last:border-b-0 hover:bg-primary/10 hover:text-primary"
               >
                 <svg class="h-4 w-4 flex-shrink-0 text-primary" fill="currentColor" viewBox="0 0 20 20">
                   <path fill-rule="evenodd" d="M4 4a2 2 0 012-2h8a2 2 0 012 2v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4zm3 1h2v2H7V5zm2 4H7v2h2V9zm2-4h2v2h-2V5zm2 4h-2v2h2V9z" clip-rule="evenodd" />
                 </svg>
-                {{ comune.nome }}
+                <span v-if="isCorrected(row)" class="text-xs text-secondary">Forse cercavi</span>
+                {{ row.label }}
               </div>
-            </template>
 
-            <!-- Address suggestions -->
-            <template v-if="suggestionType === 'addresses'">
+              <!-- The numbers of a chosen street left out of the list -->
               <div
-                v-for="(entry, index) in filteredAddresses"
-                :key="index"
+                v-else-if="row.type === 'more'"
+                data-testid="more-numbers"
+                class="px-4 py-3 text-xs italic text-secondary"
+              >
+                ... e altri {{ row.count }} risultati
+              </div>
+
+              <!-- Street or address suggestion -->
+              <div
+                v-else
                 data-testid="address-suggestion"
-                @click="selectAddress(entry)"
+                @click="chooseResult(row)"
                 class="flex cursor-pointer items-center gap-2 border-b border-gray-100 px-4 py-3 text-sm transition-colors last:border-b-0 hover:bg-primary/10 hover:text-primary"
               >
                 <svg class="h-4 w-4 flex-shrink-0 text-secondary" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M15 10.5a3 3 0 11-6 0 3 3 0 016 0z" />
                   <path stroke-linecap="round" stroke-linejoin="round" d="M19.5 10.5c0 7.142-7.5 11.25-7.5 11.25S4.5 17.642 4.5 10.5a7.5 7.5 0 1115 0z" />
                 </svg>
-                {{ entry.name }}
+                <span v-if="isCorrected(row)" class="text-xs text-secondary">Forse cercavi</span>
+                {{ row.label }}
+                <span v-if="row.type === 'address' && row.outOfBounds" class="text-xs text-secondary">
+                  posizione fuori dal comune
+                </span>
               </div>
             </template>
           </div>
@@ -652,16 +520,18 @@ function onClear() {
           </svg>
           <input
             id="search-address"
+            ref="unifiedInputRef"
             data-testid="address-input"
             type="text"
-            v-model="searchFilter"
+            :value="unifiedSearch"
+            @input="onUnifiedInput"
             @focus="onFocus"
             @blur="onBlur"
             placeholder="es. VIA ROMA 15"
             class="w-full rounded-none border-0 border-b border-input bg-white py-3 pl-10 pr-10 text-sm transition-colors placeholder:text-secondary focus:border-primary focus:shadow-[inset_0_-1px_0_var(--color-primary)] focus:outline-none"
           />
           <button
-            v-if="searchFilter"
+            v-if="unifiedSearch"
             @click="onClear"
             class="absolute right-2 top-1/2 flex min-h-6 min-w-6 -translate-y-1/2 items-center justify-center text-secondary transition-colors hover:text-primary"
             title="Cancella ricerca"
@@ -671,20 +541,46 @@ function onClear() {
             </svg>
           </button>
         </div>
-        <!-- Address autocomplete (comunale mode) -->
+        <!-- Streets, then the numbers of the chosen one (comunale mode) -->
         <div
-          v-if="showAutocomplete && filteredAddresses.length > 0"
+          v-if="showSuggestions"
           class="absolute top-full z-10 mt-1 max-h-60 w-full overflow-y-auto rounded bg-white shadow-lg ring-1 ring-gray-200"
         >
           <div
-            v-for="(entry, index) in filteredAddresses"
-            :key="index"
-            data-testid="address-suggestion"
-            @click="selectAddress(entry)"
-            class="cursor-pointer border-b border-gray-100 px-4 py-3 text-sm transition-colors last:border-b-0 hover:bg-primary/10 hover:text-primary"
+            v-if="searchError"
+            data-testid="search-error"
+            class="border-b border-gray-100 px-4 py-3 text-sm text-secondary last:border-b-0"
           >
-            {{ entry.name }}
+            {{ searchError }}
           </div>
+          <div
+            v-if="searchLoading && rows.length === 0"
+            data-testid="search-loading"
+            class="px-4 py-3 text-sm italic text-secondary"
+          >
+            caricamento...
+          </div>
+          <template v-for="(row, index) in rows" :key="index">
+            <div
+              v-if="row.type === 'more'"
+              data-testid="more-numbers"
+              class="px-4 py-3 text-xs italic text-secondary"
+            >
+              ... e altri {{ row.count }} risultati
+            </div>
+            <div
+              v-else-if="row.type === 'street' || row.type === 'address'"
+              data-testid="address-suggestion"
+              @click="chooseResult(row)"
+              class="cursor-pointer border-b border-gray-100 px-4 py-3 text-sm transition-colors last:border-b-0 hover:bg-primary/10 hover:text-primary"
+            >
+              <span v-if="isCorrected(row)" class="mr-1 text-xs text-secondary">Forse cercavi</span>
+              {{ row.label }}
+              <span v-if="row.type === 'address' && row.outOfBounds" class="text-xs text-secondary">
+                posizione fuori dal comune
+              </span>
+            </div>
+          </template>
         </div>
       </template>
     </div>
