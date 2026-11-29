@@ -207,4 +207,33 @@ describe('openFromCollection', () => {
       openFromCollection(ADDRESSES, { fetch: fileFetch(ROOT), signal: controller.signal }),
     ).rejects.toMatchObject({ name: 'AbortError' })
   })
+
+  it('reports a data host that ignores Range as unreachable', async () => {
+    const files = fileFetch(ROOT)
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const headers = new Headers(init?.headers)
+      if (headers.has('Range') && String(input).endsWith('.parquet')) {
+        // The whole body with 200, as a server that does not know range requests answers.
+        return new Response(new Uint8Array(64), { status: 200 })
+      }
+      return files(input, init)
+    }
+    const result = await openFromCollection(ADDRESSES, { fetch })
+    expect(result).toMatchObject({ unsupported: 'unreachable' })
+    expect((result as { detail?: string }).detail).toContain('does not answer range requests')
+  })
+
+  it('fetches each collection twice per open, the probe adding no request', async () => {
+    const files = fileFetch(ROOT)
+    found(await openFromCollection(ADDRESSES, { fetch: files }))
+    const collections = files.log.filter((entry) => entry.url.endsWith('collection.json'))
+    // Two collections, the index and its gazetteer: one read to find the extension and one
+    // by the opener of each, 4 in all (6 before the probe reused the first read).
+    expect(collections.map((entry) => entry.url).sort()).toEqual([
+      GAZETTEER,
+      GAZETTEER,
+      ADDRESSES,
+      ADDRESSES,
+    ])
+  })
 })

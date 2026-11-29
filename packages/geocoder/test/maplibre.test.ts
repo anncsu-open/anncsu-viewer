@@ -404,6 +404,71 @@ describe('AddressSearchControl searching', () => {
   })
 })
 
+describe('AddressSearchControl and the debounce', () => {
+  it('aborts the running search when the next one starts, not when the next key is typed', () => {
+    vi.useFakeTimers()
+    try {
+      const signals: AbortSignal[] = []
+      const { search } = fakeAddresses((_text, signal) => {
+        signals.push(signal!)
+        return new Promise(() => {})
+      })
+      const { type } = mount(search, fakeMap(), { debounceMs: 120 })
+      type('via s')
+      vi.advanceTimersByTime(120)
+      expect(signals).toHaveLength(1)
+
+      type('via sa')
+      vi.advanceTimersByTime(119)
+      // The second search is still pending: the first one's shared reads stay alive.
+      expect(signals).toHaveLength(1)
+      expect(signals[0].aborted).toBe(false)
+
+      vi.advanceTimersByTime(1)
+      expect(signals).toHaveLength(2)
+      expect(signals[0].aborted).toBe(true)
+      expect(signals[1].aborted).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('drops the answer of older text that arrives during the debounce', async () => {
+    vi.useFakeTimers()
+    try {
+      const first = deferred<(Street | Address)[]>()
+      const { search } = fakeAddresses(() => first.promise)
+      const { type, options } = mount(search, fakeMap(), { debounceMs: 120 })
+      type('via s')
+      vi.advanceTimersByTime(120)
+      type('via sa')
+      first.resolve([street('VIA SANTA MARIA')])
+      await vi.advanceTimersByTimeAsync(50)
+      expect(options()).toHaveLength(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('still aborts at once when the input is emptied', () => {
+    vi.useFakeTimers()
+    try {
+      const signals: AbortSignal[] = []
+      const { search } = fakeAddresses((_text, signal) => {
+        signals.push(signal!)
+        return new Promise(() => {})
+      })
+      const { type } = mount(search, fakeMap(), { debounceMs: 120 })
+      type('via s')
+      vi.advanceTimersByTime(120)
+      type('')
+      expect(signals[0].aborted).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('AddressSearchControl selecting', () => {
   async function pick(
     result: Street | Address | Place,
@@ -656,4 +721,38 @@ describe('AddressSearchControl with the fixtures', () => {
     await vi.waitFor(() => expect(ui.options().length).toBeGreaterThan(0), { timeout: 5000 })
     expect(ui.options()[0].textContent).toBe('VIA SAN GIOVANNI 1')
   })
+
+  it('reads no more Parquet when the text is typed key by key than when it is sent at once', async () => {
+    const root = resolve(import.meta.dirname, 'fixtures') + '/'
+    const url = 'http://fixtures.test/data/indirizzi-index/collection.json'
+    const text = 'Vacone, via san giovanni 1'
+    const parquet = (files: ReturnType<typeof fileFetch>) =>
+      files.log.filter((entry) => entry.url.endsWith('.parquet')).length
+    const open = async (files: ReturnType<typeof fileFetch>) => {
+      const opened = await openFromCollection(url, { fetch: files })
+      if (!('search' in opened)) throw new Error('unsupported: ' + opened.unsupported)
+      files.delay = 25
+      files.log.length = 0
+      return opened.search
+    }
+
+    const onceFiles = fileFetch(root)
+    const once = mount(await open(onceFiles), fakeMap(), { debounceMs: 5 })
+    once.type(text)
+    await vi.waitFor(() => expect(once.options().length).toBeGreaterThan(0), { timeout: 5000 })
+    const atOnce = parquet(onceFiles)
+
+    const keyedFiles = fileFetch(root)
+    const keyed = mount(await open(keyedFiles), fakeMap(), { debounceMs: 5 })
+    // Each key comes after its debounce has run, while the search it started is in flight.
+    for (let end = 1; end <= text.length; end++) {
+      keyed.type(text.slice(0, end))
+      await new Promise((resolve) => setTimeout(resolve, 12))
+    }
+    await vi.waitFor(() => expect(keyed.options().length).toBeGreaterThan(0), { timeout: 5000 })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    expect(atOnce).toBeGreaterThan(0)
+    expect(parquet(keyedFiles)).toBeLessThanOrEqual(atOnce)
+  }, 20000)
 })

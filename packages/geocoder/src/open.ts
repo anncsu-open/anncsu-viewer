@@ -5,7 +5,6 @@
 import { openAddresses, type Addresses } from './addresses.js'
 import { createGeocoder, type Geocoder } from './geocoder.js'
 import { openGazetteer, type Gazetteer } from './gazetteer.js'
-import { loadCollection } from './stac.js'
 
 export type ExtensionName = 'address-index' | 'gazetteer'
 
@@ -43,6 +42,7 @@ export interface OpenFromCollectionOptions {
 interface Stac {
   stac_extensions?: unknown
   links?: unknown
+  assets?: unknown
 }
 
 /** A failure of the collection or of the files the search needs. */
@@ -65,7 +65,7 @@ export async function openFromCollection(
     if (!isAddresses && !isGazetteer) return { unsupported: 'no-extension' }
 
     const wanted: ExtensionName = isGazetteer ? 'address-index' : 'gazetteer'
-    const partner = await findRelated(stac, url, wanted, fetch, signal)
+    const related = await findRelated(stac, url, wanted, fetch, signal)
     const gazetteerAt = (at: string) => guarded(at, () => openGazetteer({ url: at, fetch, signal }))
     const addressesAt = (at: string) => guarded(at, () => openAddresses({ url: at, fetch, signal }))
     // The collection's own files must open and answer; a related collection whose
@@ -79,25 +79,33 @@ export async function openFromCollection(
       }
     }
     // The files are opened lazily, so a data host that fails would show at the first search.
-    const gazetteerProbe = (at: string) => probe(at, ['gazetteer-index'], fetch, signal)
-    const addressesProbe = (at: string) =>
-      probe(at, ['address-streets', 'address-points'], fetch, signal)
+    // The probe works from the collection JSON already read, not from a new request.
+    const gazetteerProbe = (at: string, read: Stac) =>
+      probe(at, read, ['gazetteer-index'], fetch, signal)
+    const addressesProbe = (at: string, read: Stac) =>
+      probe(at, read, ['address-streets', 'address-points'], fetch, signal)
 
     let gazetteer: Gazetteer | undefined
     let addresses: Addresses | undefined
     if (isGazetteer) {
-      ;[gazetteer] = await Promise.all([gazetteerAt(url), gazetteerProbe(url)])
-      if (partner) {
+      ;[gazetteer] = await Promise.all([gazetteerAt(url), gazetteerProbe(url, stac)])
+      if (related) {
         addresses = await optional(async () => {
-          const [opened] = await Promise.all([addressesAt(partner), addressesProbe(partner)])
+          const [opened] = await Promise.all([
+            addressesAt(related.url),
+            addressesProbe(related.url, related.stac),
+          ])
           return opened
         })
       }
     } else {
-      ;[addresses] = await Promise.all([addressesAt(url), addressesProbe(url)])
-      if (partner) {
+      ;[addresses] = await Promise.all([addressesAt(url), addressesProbe(url, stac)])
+      if (related) {
         gazetteer = await optional(async () => {
-          const [opened] = await Promise.all([gazetteerAt(partner), gazetteerProbe(partner)])
+          const [opened] = await Promise.all([
+            gazetteerAt(related.url),
+            gazetteerProbe(related.url, related.stac),
+          ])
           return opened
         })
       }
@@ -158,21 +166,22 @@ async function readStac(
   })
 }
 
-/** The first `related` link whose target declares the extension `wanted`. A target that cannot be read is skipped. */
+/** The first `related` link whose target declares the extension `wanted`, with the JSON read. A target that cannot be read is skipped. */
 async function findRelated(
   stac: Stac,
   base: string,
   wanted: ExtensionName,
   fetch: typeof globalThis.fetch,
   signal?: AbortSignal,
-): Promise<string | undefined> {
+): Promise<{ url: string; stac: Stac } | undefined> {
   if (!Array.isArray(stac.links)) return undefined
   const root = new URL(base, globalThis.location?.href)
   for (const link of stac.links) {
     if (link?.rel !== 'related' || typeof link.href !== 'string') continue
     const target = new URL(link.href, root).href
     try {
-      if (declaresExtension(await readStac(target, fetch, signal), wanted)) return target
+      const read = await readStac(target, fetch, signal)
+      if (declaresExtension(read, wanted)) return { url: target, stac: read }
     } catch (error) {
       if (!(error instanceof Unreachable)) throw error
     }
@@ -180,25 +189,39 @@ async function findRelated(
   return undefined
 }
 
-/** Reads the first 4 bytes of each asset with one of `roles`, to learn that the data host answers. */
+/**
+ * Reads the first 4 bytes of each asset of `stac` with one of `roles`, to learn that the
+ * data host answers range requests. Only 206 passes: a 200 means the host ignored `Range`,
+ * and every later read would fail.
+ */
 async function probe(
   collectionUrl: string,
+  stac: Stac,
   roles: string[],
   fetch: typeof globalThis.fetch,
   signal?: AbortSignal,
 ): Promise<void> {
-  const collection = await guarded(collectionUrl, () =>
-    loadCollection(collectionUrl, fetch, { signal }),
-  )
-  const urls = new Set(roles.flatMap((role) => collection.assets(role).map((asset) => asset.url)))
+  const base = new URL(collectionUrl, globalThis.location?.href)
+  const assets =
+    typeof stac.assets === 'object' && stac.assets !== null
+      ? Object.values(stac.assets as Record<string, { href?: unknown; roles?: unknown }>)
+      : []
+  const urls = new Set<string>()
+  for (const asset of assets) {
+    if (typeof asset?.href !== 'string' || !Array.isArray(asset.roles)) continue
+    if (roles.some((role) => (asset.roles as unknown[]).includes(role))) {
+      urls.add(new URL(asset.href, base).href)
+    }
+  }
   await Promise.all(
     [...urls].map((asset) =>
       guarded(asset, async () => {
         const response = await fetch(asset, { signal, headers: { Range: 'bytes=0-3' } })
-        if (response.status !== 200 && response.status !== 206) {
-          throw new Error(`HTTP ${response.status}`)
+        if (response.status === 200) {
+          await response.body?.cancel()
+          throw new Error('the server does not answer range requests')
         }
-        // Only the status is needed; a server that ignores Range sends the whole file.
+        if (response.status !== 206) throw new Error(`HTTP ${response.status}`)
         await response.body?.cancel()
       }),
     ),
