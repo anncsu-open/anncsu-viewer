@@ -75,7 +75,7 @@ The collection is recognised by its `stac_extensions`: a schema URL ending in `/
 - An address index with several comuni and no gazetteer: `unsupported: 'several-comuni'`, because a free-text search needs a comune to look in.
 - Neither extension: `unsupported: 'no-extension'`.
 
-Before it returns a search, it reads the first 4 bytes of each Parquet file the search uses, so a data host that answers 404 or blocks CORS shows up in this result, before any `suggest`. A collection or data file that cannot be read, because the host answers with an error status or the fetch rejects as it does under CORS, gives `unsupported: 'unreachable'` and a `detail` string with the HTTP status or the error message; the call itself does not reject. A `related` collection that cannot be read, or whose files cannot, is left out, and the collection opens with what it has. An aborted `signal` is the exception: the call rejects with the `AbortError`.
+Before it returns a search, it reads the first 4 bytes of each Parquet file the search uses, so a data host that answers 404, blocks CORS or does not answer range requests shows up in this result, before any `suggest`. A host that ignores the `Range` header and answers 200 with the whole file counts as unreachable, because the reader cannot use it. A collection or data file that cannot be read, because the host answers with an error status or the fetch rejects as it does under CORS, gives `unsupported: 'unreachable'` and a `detail` string with the HTTP status or the error message; the call itself does not reject. A `related` collection that cannot be read, or whose files cannot, is left out, and the collection opens with what it has. An aborted `signal` is the exception: the call rejects with the `AbortError`.
 
 ## A search box on a MapLibre map
 
@@ -112,7 +112,7 @@ What a choice does:
 - A street: the map fits its bounds.
 - An address: a point in the source and circle layer `anncsu-address-point`, and the map flies to it at `addressZoom`. If the style has not loaded yet, the point is added once it has.
 
-A search runs on any non-empty text. A newer search aborts the older one, and only the newest answer is shown. Emptying the input removes the point and emits `clear`, as `control.clear()` does. `onRemove` removes the point, the element and the document listeners. The control adds one `<style id="anncsu-address-search-style">` to the page, with every rule under `.anncsu-address-search`.
+A search runs on any non-empty text. A newer search aborts the older one when it starts, after the debounce, so the reads both need stay shared; only the newest answer is shown. Emptying the input removes the point and emits `clear`, as `control.clear()` does. `onRemove` removes the point, the element and the document listeners. The control adds one `<style id="anncsu-address-search-style">` to the page, with every rule under `.anncsu-address-search`.
 
 ## Using the package without a bundler
 

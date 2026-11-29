@@ -187,7 +187,12 @@ export class AddressSearchControl {
   // Input
 
   private readonly onInput = (): void => {
-    this.cancelSearch()
+    // The running search is not aborted here: the next one starts after the debounce, and
+    // aborting first would drop the shared reads it still needs. Bumping the generation
+    // is enough for an answer to older text to be dropped.
+    clearTimeout(this.timer)
+    this.timer = undefined
+    this.generation++
     const text = this.input.value.trim()
     if (!text) {
       this.reset()
@@ -240,6 +245,8 @@ export class AddressSearchControl {
   }
 
   private async run(text: string): Promise<void> {
+    // Aborted on the line before the new query starts, so a read both need stays shared.
+    this.controller?.abort()
     const controller = new AbortController()
     this.controller = controller
     const generation = ++this.generation
