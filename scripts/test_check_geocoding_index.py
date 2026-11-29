@@ -2,7 +2,8 @@
 # requires-python = ">=3.11"
 # dependencies = [
 #     "duckdb==2.0.0",
-#     "pyarrow",
+#     "jsonschema",
+#     "pyarrow==26.0.1",
 #     "pytest",
 # ]
 # ///
@@ -158,7 +159,12 @@ def test_space_spelling_on_a_primary_row(built, tmp_path):
         if "'" in r["name"]:
             r["name_norm"] = r["name_norm"].replace("'", " ")
     rows.sort(key=lambda r: (r["name_norm"], r["level"], r["country"], r["feature_id"]))
-    path = rewrite(built["gazetteer"], tmp_path / "bad.parquet", pa.Table.from_pylist(rows, schema=table.schema), SORTS["gazetteer"])
+    path = rewrite(
+        built["gazetteer"],
+        tmp_path / "bad.parquet",
+        pa.Table.from_pylist(rows, schema=table.schema),
+        SORTS["gazetteer"],
+    )
     assert any("normaliz" in p for p in check_gazetteer(path))
 
 

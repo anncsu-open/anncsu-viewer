@@ -1,7 +1,7 @@
 # /// script
 # requires-python = ">=3.11"
 # dependencies = [
-#     "pyarrow",
+#     "pyarrow==26.0.1",
 # ]
 # ///
 """Check the geocoding index files against their contract.

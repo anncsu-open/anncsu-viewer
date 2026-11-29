@@ -59,8 +59,8 @@
         "data",
         "address-points"
       ],
-      "file:size": 12797,
-      "file:checksum": "12203f20090b65050f39686c1f2ee2f08c0ea870e5804cff82416bf6fe410f0e2597",
+      "file:size": 18795,
+      "file:checksum": "12209afae35e98ab6e71f49ef8ecfca3690d22dd7053fced57276dc86ba0da1eee68",
       "table:row_count": 382,
       "address_index:sort": [
         "codice_istat",
@@ -72,7 +72,7 @@
       ],
       "address_index:row_groups": 2,
       "address_index:row_group_rows": 256,
-      "address_index:footer_metadata_bytes": 3195
+      "address_index:footer_metadata_bytes": 3185
     }
   },
   "links": []

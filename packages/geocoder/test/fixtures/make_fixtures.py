@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = [
 #     "duckdb==2.0.0",
-#     "pyarrow",
+#     "pyarrow==26.0.1",
 # ]
 # ///
 """Build the small geocoding index the package tests read.
@@ -13,7 +13,7 @@ Usage:
 Cuts a few comuni and streets out of the national ANNCSU file and builds the
 three index files from them with scripts/build_geocoding_index.py, so the
 fixtures have the same format as the published index. The row groups are
-small (4, 64 and 256 rows) so that a name prefix, a comune or a street spans
+small (4, 64 and 256 rows, and pages of 32 rows for the access points) so that a name prefix, a comune or a street spans
 more than one of them, as it does at national scale. The script then writes
 the index.json files and two minimal STAC collections with the fields the
 reader needs.
@@ -54,6 +54,9 @@ RELEASE = "2026-11-02"
 GAZETTEER_ROWS = 4
 STREETS_ROWS = 64
 ACCESS_POINTS_ROWS = 256
+# Pages of at most 32 rows, so a street of a few dozen access points spans
+# several pages of one row group, as a street does at national scale.
+ACCESS_POINTS_PAGE_ROWS = 32
 
 # Every access point of these comuni.
 WHOLE_COMUNI = {
@@ -151,7 +154,10 @@ def build_all(source: Path, comuni: Path, out: Path) -> None:
             addresses, comuni, index_dir / RELEASE / "vie.parquet", STREETS_ROWS
         )
         access_points = build_access_points(
-            addresses, index_dir / RELEASE / "civici.parquet", ACCESS_POINTS_ROWS
+            addresses,
+            index_dir / RELEASE / "civici.parquet",
+            ACCESS_POINTS_ROWS,
+            max_rows_per_page=ACCESS_POINTS_PAGE_ROWS,
         )
     write_index(gazetteer_dir, RELEASE, {"comuni": gazetteer})
     write_index(index_dir, RELEASE, {"vie": streets, "civici": access_points})
@@ -185,7 +191,10 @@ def build_address_index(
             addresses, comuni, index_dir / RELEASE / "vie.parquet", STREETS_ROWS
         )
         access_points = build_access_points(
-            addresses, index_dir / RELEASE / "civici.parquet", ACCESS_POINTS_ROWS
+            addresses,
+            index_dir / RELEASE / "civici.parquet",
+            ACCESS_POINTS_ROWS,
+            max_rows_per_page=ACCESS_POINTS_PAGE_ROWS,
         )
     write_index(index_dir, RELEASE, {"vie": streets, "civici": access_points})
     write_address_collection(index_dir, bbox_of(Path(streets["path"])), description)

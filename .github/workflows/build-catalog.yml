@@ -68,7 +68,8 @@ jobs:
         id: changes
         run: |
           git add data/catalog.json data/README.md data/AGENTS.md \
-            data/indirizzi data/indirizzi-h3 data/rilasci data/stradario data/en
+            data/indirizzi data/indirizzi-h3 data/rilasci data/stradario \
+            data/gazetteer data/indirizzi-index data/en
           if git diff --cached --quiet; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
@@ -121,6 +122,17 @@ jobs:
           # Same for the stradario: metadata only, copy with a filter.
           rclone copy data/stradario/ r2:anncsu-data/stradario/ \
             --include "*.json" --include "*.md" -P
+          # The geocoding index: collection.json, index.json and the docs only.
+          # The Parquet folders are not in the checkout and are uploaded by the
+          # update workflow, so this copies with excludes: a sync would delete
+          # them. It runs after that upload, which is what lets collection.json
+          # go live only once its files exist.
+          rclone copy data/gazetteer/ r2:anncsu-data/gazetteer/ \
+            --exclude "*/*.parquet" -P
+          rclone copy data/indirizzi-index/ r2:anncsu-data/indirizzi-index/ \
+            --exclude "*/*.parquet" -P
+          # en/ holds only metadata. The index Parquet files live under data/,
+          # never under data/en/, so this sync cannot reach them.
           rclone sync data/en/ r2:anncsu-data/en/ -P
 
       - name: Check the published catalog

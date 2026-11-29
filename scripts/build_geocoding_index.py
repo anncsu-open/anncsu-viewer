@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = [
 #     "duckdb==2.0.0",
-#     "pyarrow",
+#     "pyarrow==26.0.1",
 # ]
 # ///
 """Build the files the geocoder package reads.
@@ -307,14 +307,28 @@ def build_streets(
     return parquet_facts(out, row_group_rows)
 
 
+# id, lon and lat are near-unique, so a dictionary on them is large and a page
+# read has to fetch all of it. They are written plain; the rest keep one.
+ACCESS_POINTS_DICTIONARY = [
+    "codice_istat", "street_id", "number", "suffix", "specificita", "metrico",
+]
+
+
 def build_access_points(
-    addresses: Path, out: Path, row_group_rows: int = 32768
+    addresses: Path,
+    out: Path,
+    row_group_rows: int = 32768,
+    data_page_size: int = 16384,
+    max_rows_per_page: int = 2048,
 ) -> dict:
     """Write one row per ANNCSU access point, sorted by comune, street and number.
 
-    32768 rows per group keeps the footer near 760 KiB for the national file,
-    which a client reads before any search, while one group stays under
-    700 KiB; docs/geocoding-index-measurements.md has the numbers.
+    32768 rows per group keeps the footer at 761,563 bytes (744 KiB) for the national file,
+    which a client reads before any search; docs/geocoding-index-measurements.md
+    has the numbers. Pages of 16 KB and at most 2048 rows let a client read the
+    pages of one street through the page index instead of whole groups. The row
+    limit matters because the dictionary-encoded comune and street columns would
+    otherwise fill pages of 20,000 rows, too coarse to narrow a street down.
     """
     order = ", ".join(f"{c} NULLS LAST" for c in ACCESS_POINTS_SORT)
     relation = duckdb.sql(
@@ -341,6 +355,9 @@ def build_access_points(
         write_statistics=True,
         write_page_index=True,
         sorting_columns=sorting,
+        use_dictionary=ACCESS_POINTS_DICTIONARY,
+        data_page_size=data_page_size,
+        max_rows_per_page=max_rows_per_page,
     ) as writer:
         for batch in relation.to_arrow_reader(batch_size=row_group_rows):
             pending.append(batch.cast(ACCESS_POINTS_SCHEMA))

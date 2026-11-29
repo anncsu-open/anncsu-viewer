@@ -1,10 +1,13 @@
 // Searches the streets and house numbers of one comune in an address index
 // built to the address-index contract: a streets file sorted by comune and
 // name, and an access-points file sorted by comune and street. A search reads
-// the row groups of one comune, and the access points of at most three
-// streets of the best match class, found from the row-group statistics, and
-// keeps them in memory so that the next keystroke in the same comune makes no
-// request.
+// the streets row groups of one comune, and the access points of at most
+// three streets of the best match class, page by page through the page index,
+// and keeps both in memory. The next keystroke for the same street, or for the
+// street list, makes no request; a street not read before costs one round of
+// page reads. Once a comune's streets are in, the page index of its access
+// points is fetched in the background, so that choosing a street costs only
+// its data pages.
 
 import { parquetSchema } from 'hyparquet'
 import { matchStreetType, matchWords } from './fuzzy.js'
@@ -269,11 +272,27 @@ export async function openAddresses({ url, fetch, signal }: AddressesOptions): P
       const columns = columnsOf(file, STREET_COLUMNS)
       const rows = await file.readRows(groups, { columns, signal })
       // A concurrent search may have built the table while this one waited.
-      table = byCode.get(code) ?? toStreetTable(rows.filter((row) => row.codice_istat === code))
-      byCode.set(code, table)
+      table = byCode.get(code)
+      if (!table) {
+        table = toStreetTable(rows.filter((row) => row.codice_istat === code))
+        byCode.set(code, table)
+        prefetchPoints(code)
+      }
     }
     return table
   }
+
+  /**
+   * Opens the access points and fetches the page index of the comune's row
+   * groups, in the background: it starts once the streets are in, so as not
+   * to slow them down, and goes on when the search that started it is
+   * aborted. A street chosen afterwards costs only its data pages.
+   */
+  const prefetchPoints = (code: string) =>
+    index.prefetch(async (signal) => {
+      const file = await index.open(POINTS_ROLE, { signal })
+      await file.preparePageIndex(file.groupsWhere('codice_istat', holds(code)), { signal })
+    })
 
   const streetPoints = async (
     code: string,
@@ -283,27 +302,24 @@ export async function openAddresses({ url, fetch, signal }: AddressesOptions): P
     const file = await index.open(POINTS_ROLE, { signal })
     const byStreet = cacheOf(points, file)
     const key = (id: number) => `${code}:${id}`
-    const missing = streetIds.filter((id) => !byStreet.has(key(id)))
+    // Sorted, so that keystrokes that choose the same streets share one read.
+    const missing = [...new Set(streetIds)]
+      .filter((id) => !byStreet.has(key(id)))
+      .sort((a, b) => a - b)
     if (missing.length) {
-      // The statistics of each column are separate, so a group that ends one
-      // comune and starts the next can pass both tests without holding the
-      // street. It is read too, and its other rows are dropped.
-      const inComune = new Set(file.groupsWhere('codice_istat', holds(code)))
-      const groups = new Set<number>()
-      for (const id of missing) {
-        const wanted = BigInt(id)
-        const holding = file.groupsWhere(
-          'street_id',
-          (min, max) => toBigInt(min) <= wanted && wanted <= toBigInt(max),
-        )
-        for (const g of holding) if (inComune.has(g)) groups.add(g)
-      }
-      const columns = columnsOf(file, POINT_COLUMNS)
-      const rows = await file.readRows([...groups], { columns, signal })
+      // Joins the prefetch of the page index when it is still under way.
+      await file.preparePageIndex(file.groupsWhere('codice_istat', holds(code)), { signal })
+      // The statistics of each column are separate, so a row group or page
+      // that ends one comune and starts the next can pass both tests without
+      // holding a street. It costs a page per column, and the filter drops
+      // its rows.
+      const asId = idValue(file)
+      const rows = await file.readWhere(
+        { codice_istat: { $eq: code }, street_id: { $in: missing.map((id) => asId(id)) } },
+        { columns: columnsOf(file, POINT_COLUMNS), signal },
+      )
       const found = new Map(missing.map((id) => [id, [] as AccessPoint[]]))
-      for (const row of rows) {
-        if (row.codice_istat === code) found.get(Number(row.street_id))?.push(toAccessPoint(row))
-      }
+      for (const row of rows) found.get(Number(row.street_id))?.push(toAccessPoint(row))
       for (const [id, list] of found) byStreet.set(key(id), list)
     }
     return new Map(streetIds.map((id) => [id, byStreet.get(key(id))!]))
@@ -464,8 +480,14 @@ function cacheOf<V>(caches: WeakMap<ParquetAsset, Map<string, V>>, file: Parquet
 const holds = (code: string) => (min: StatisticValue, max: StatisticValue) =>
   String(min) <= code && code <= String(max)
 
-const toBigInt = (value: StatisticValue): bigint =>
-  typeof value === 'bigint' ? value : BigInt(value as number)
+/**
+ * A street id as the access points hold it, for a filter that compares with
+ * strict equality: bigint for int64, as the contract has it, a number otherwise.
+ */
+function idValue(file: ParquetAsset): (id: number) => bigint | number {
+  const column = parquetSchema(file.metadata).children.find((c) => c.element.name === 'street_id')
+  return column?.element.type === 'INT64' ? BigInt : Number
+}
 
 /** The columns a search reads: those the contract requires, and the optional ones present. */
 function columnsOf(file: ParquetAsset, spec: { required: string[]; optional: string[] }) {

@@ -9,7 +9,7 @@ La colonna `codice_istat` contiene il `feature_id` della collection `gazetteer`:
 | File | Righe | Gruppi di righe | Dimensione |
 |---|---|---|---|
 | [`vie.parquet`](./2026-11-02/vie.parquet) | 786.969 | 193 da 4.096 righe | 42,7 MB |
-| [`civici.parquet`](./2026-11-02/civici.parquet) | 20.728.959 | 633 da 32.768 righe | 425,3 MB |
+| [`civici.parquet`](./2026-11-02/civici.parquet) | 20.728.959 | 633 da 32.768 righe | 332,7 MB |
 
 I file non hanno una colonna di geometria. La posizione di una strada è il
 riquadro `bbox` dei suoi accessi, quella di un accesso è la coppia `lon`,

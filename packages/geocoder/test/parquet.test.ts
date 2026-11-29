@@ -4,18 +4,30 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { compressors, openIndex, openParquetAsset, StaleIndexError, type ParquetRow } from '../src/parquet'
+import {
+  compressors,
+  openIndex,
+  openParquetAsset,
+  StaleIndexError,
+  type ParquetAsset,
+  type ParquetRow,
+} from '../src/parquet'
 import { loadCollection, type IndexAsset } from '../src/stac'
 import { fileFetch } from './helpers/fileFetch'
+import { fileLayout } from './helpers/layout'
 
 const ROOT = fileURLToPath(new URL('./fixtures/data/', import.meta.url))
+// The address index of Vacone alone: VIA SAN GIOVANNI ends one row group and starts the next.
+const ONE_COMUNE_ROOT = fileURLToPath(new URL('./fixtures/vacone/', import.meta.url))
 const ORIGIN = 'http://fixtures.test/'
 const ADDRESSES = `${ORIGIN}indirizzi-index/collection.json`
 const GAZETTEER = `${ORIGIN}gazetteer/collection.json`
 const VIE_PATH = 'indirizzi-index/2026-11-02/vie.parquet'
 const VIE = `${ORIGIN}${VIE_PATH}`
-const CIVICI = `${ORIGIN}indirizzi-index/2026-11-02/civici.parquet`
+const CIVICI_PATH = 'indirizzi-index/2026-11-02/civici.parquet'
+const CIVICI = `${ORIGIN}${CIVICI_PATH}`
 const VACONE = '057072'
+const SAN_GIOVANNI = 468312n
 
 const stacOnDisk = (path: string) =>
   JSON.parse(readFileSync(new URL(`./fixtures/data/${path}`, import.meta.url), 'utf8'))
@@ -30,6 +42,44 @@ async function openStreets(fetch = fileFetch(ROOT)) {
   const collection = await loadCollection(ADDRESSES, fetch)
   const [asset] = collection.assets('address-streets')
   return { fetch, asset: asset!, file: await openParquetAsset(asset!, fetch) }
+}
+
+async function openPoints(root = ROOT, fetch = fileFetch(root)) {
+  const collection = await loadCollection(ADDRESSES, fetch)
+  const [asset] = collection.assets('address-points')
+  const layout = fileLayout(readFileSync(join(root, CIVICI_PATH)))
+  return { fetch, layout, file: await openParquetAsset(asset!, fetch) }
+}
+
+/** The filter of one street, or of several, as the address search builds it. */
+const streetFilter = (code: string, ...ids: bigint[]) => ({
+  codice_istat: { $eq: code },
+  street_id: { $in: ids },
+})
+
+/** Every row of the file, read group by group. */
+const allRows = (file: ParquetAsset) => file.readRows(file.metadata.row_groups.map((_, g) => g))
+
+/** The streets whose rows lie in more than one row group, with how many rows each has. */
+function streetsAcrossGroups(file: ParquetAsset, rows: readonly ParquetRow[]) {
+  const groupOf: number[] = []
+  file.metadata.row_groups.forEach((group, g) => {
+    for (let i = 0; i < Number(group.num_rows); i++) groupOf.push(g)
+  })
+  const streets = new Map<string, { code: string; id: bigint; rows: number; groups: Set<number> }>()
+  rows.forEach((row, i) => {
+    const key = `${row.codice_istat}:${row.street_id}`
+    const street = streets.get(key) ?? {
+      code: row.codice_istat as string,
+      id: row.street_id as bigint,
+      rows: 0,
+      groups: new Set<number>(),
+    }
+    street.rows++
+    street.groups.add(groupOf[i]!)
+    streets.set(key, street)
+  })
+  return [...streets.values()].filter((s) => s.groups.size > 1)
 }
 
 /** A copy of the fixture tree that a test can change. */
@@ -545,6 +595,218 @@ describe('reads shared between callers', () => {
     await expect(older).rejects.toBe(first.signal.reason)
     expect((await newer).asset.url).toBe(VIE)
     expect(requestsTo(fetch, VIE)).toHaveLength(1)
+  })
+})
+
+describe('page reads', () => {
+  it('reads each street across row groups as a full read of the file gives it (Review Focus 1)', async () => {
+    const { file } = await openPoints()
+    const all = await allRows(file)
+    const across = streetsAcrossGroups(file, all)
+    // 32 such streets in the fixture, one of 328 rows over 11 pages of two groups.
+    expect(across.length).toBeGreaterThan(20)
+    expect(across.some((s) => s.rows > 300 && s.groups.size === 2)).toBe(true)
+    for (const { code, id } of across) {
+      const expected = all.filter((r) => r.codice_istat === code && r.street_id === id)
+      expect(await file.readWhere(streetFilter(code, id))).toEqual(expected)
+    }
+  })
+
+  it('reads VIA SAN GIOVANNI from the end of one row group and the start of the next', async () => {
+    const { file } = await openPoints(ONE_COMUNE_ROOT)
+    const all = await allRows(file)
+    const [street] = streetsAcrossGroups(file, all)
+    expect(street).toMatchObject({ code: VACONE, id: SAN_GIOVANNI, rows: 53 })
+    const expected = all.filter((r) => r.street_id === SAN_GIOVANNI)
+    expect(await file.readWhere(streetFilter(VACONE, SAN_GIOVANNI))).toEqual(expected)
+  })
+
+  it('reads several streets at once, in file order, with the columns asked', async () => {
+    const { file } = await openPoints()
+    const all = await allRows(file)
+    const ids = [468320n, 468301n, SAN_GIOVANNI]
+    const expected = all
+      .filter((r) => r.codice_istat === VACONE && ids.includes(r.street_id))
+      .map((r) => ({ street_id: r.street_id, id: r.id, number: r.number }))
+    expect(new Set(expected.map((r) => r.street_id)).size).toBe(3)
+    const columns = ['street_id', 'id', 'number']
+    expect(await file.readWhere(streetFilter(VACONE, ...ids), { columns })).toEqual(expected)
+  })
+
+  it('fetches each dictionary page once for streets apart in one row group', async () => {
+    // Two streets of Aldino at the two ends of a row group: two runs of pages.
+    const { fetch, file } = await openPoints()
+    const aldino = (min: unknown, max: unknown) =>
+      (min as string) <= '021001' && '021001' <= (max as string)
+    await file.preparePageIndex(file.groupsWhere('codice_istat', aldino))
+    const rows = await file.readWhere(streetFilter('021001', 1210589n, 1210652n))
+    expect(new Set(rows.map((r) => r.street_id))).toEqual(new Set([1210589n, 1210652n]))
+    expect(repeated(fetch)).toEqual([])
+  })
+
+  it('fetches the page index of row groups in two requests, once', async () => {
+    const { fetch, layout, file } = await openPoints()
+    const groups = file.groupsWhere('codice_istat', vacone)
+    expect(groups.length).toBeGreaterThan(1)
+    const before = fetch.log.length
+    await file.preparePageIndex(groups)
+    // The column indexes of the groups, then their offset indexes.
+    expect(fetch.log.slice(before).map((r) => layout.regionOfRequest(r))).toEqual([
+      'page index',
+      'page index',
+    ])
+    await file.preparePageIndex(groups)
+    await file.preparePageIndex(groups.slice(1))
+    expect(fetch.log.length).toBe(before + 2)
+  })
+
+  it('reads only data pages, fewer bytes than whole groups, once the page index is held', async () => {
+    const { fetch, layout, file } = await openPoints(ONE_COMUNE_ROOT)
+    await file.preparePageIndex(file.groupsWhere('codice_istat', vacone))
+    const before = fetch.log.length
+    const rows = await file.readWhere(streetFilter(VACONE, SAN_GIOVANNI))
+    expect(rows).toHaveLength(53)
+    const made = fetch.log.slice(before)
+    expect(made.length).toBeGreaterThan(0)
+    expect(made.map((r) => layout.regionOfRequest(r))).toEqual(made.map(() => 'pages'))
+    const groupBytes = layout.metadata.row_groups.reduce(
+      (sum, group) => sum + Number(group.total_compressed_size),
+      0,
+    )
+    expect(made.reduce((sum, r) => sum + r.bytes, 0)).toBeLessThan(groupBytes / 2)
+  })
+
+  it('serves the page index to a read while it is still arriving, without fetching it twice', async () => {
+    const { fetch, layout, file } = await openPoints()
+    fetch.delay = 20
+    const holding = file.preparePageIndex(file.groupsWhere('codice_istat', vacone))
+    const rows = await file.readWhere(streetFilter(VACONE, SAN_GIOVANNI))
+    await holding
+    expect(rows).toHaveLength(53)
+    const index = fetch.log.filter((r) => layout.regionOfRequest(r) === 'page index')
+    expect(index).toHaveLength(2)
+    expect(repeated(fetch)).toEqual([])
+  })
+
+  it('answers the same filter again from memory, with frozen rows in a fresh array', async () => {
+    const { fetch, file } = await openPoints()
+    const first = await file.readWhere(streetFilter(VACONE, SAN_GIOVANNI))
+    const before = fetch.requests
+    const again = await file.readWhere(streetFilter(VACONE, SAN_GIOVANNI))
+    expect(fetch.requests).toBe(before)
+    expect(again).toEqual(first)
+    expect(again).not.toBe(first)
+    expect(Object.isFrozen(again[0])).toBe(true)
+    again.length = 0
+    expect(await file.readWhere(streetFilter(VACONE, SAN_GIOVANNI))).toHaveLength(53)
+  })
+
+  it('lets two reads of a street share one read, and rejects only the caller that aborted', async () => {
+    const single = await openPoints()
+    await single.file.readWhere(streetFilter(VACONE, SAN_GIOVANNI))
+    const requests = single.fetch.log.length
+
+    const { fetch, file } = await openPoints()
+    fetch.delay = 20
+    const settled: string[] = []
+    const first = new AbortController()
+    const older = file.readWhere(streetFilter(VACONE, SAN_GIOVANNI), { signal: first.signal })
+    older.catch(() => settled.push('older'))
+    const newer = file.readWhere(streetFilter(VACONE, SAN_GIOVANNI), {
+      signal: new AbortController().signal,
+    })
+    void newer.then(() => settled.push('newer'))
+    first.abort()
+    await expect(older).rejects.toBe(first.signal.reason)
+    expect(await newer).toHaveLength(53)
+    // The aborted call rejected at once, before the bytes arrived.
+    expect(settled).toEqual(['older', 'newer'])
+    expect(fetch.log).toHaveLength(requests)
+    expect(fetch.log.some((r) => r.aborted)).toBe(false)
+    expect(repeated(fetch)).toEqual([])
+  })
+
+  it('aborts the shared page read once every caller has aborted, and caches nothing', async () => {
+    const { fetch, file } = await openPoints()
+    fetch.delay = 50
+    const [a, b] = [new AbortController(), new AbortController()]
+    const logged = fetch.log.length
+    const one = file.readWhere(streetFilter(VACONE, SAN_GIOVANNI), { signal: a.signal })
+    const two = file.readWhere(streetFilter(VACONE, SAN_GIOVANNI), { signal: b.signal })
+    await sleep(5)
+    const pending = fetch.log.slice(logged)
+    expect(pending.length).toBeGreaterThan(0)
+    a.abort()
+    await expect(one).rejects.toBe(a.signal.reason)
+    await sleep(10)
+    expect(pending.some((r) => r.signal!.aborted)).toBe(false)
+    b.abort()
+    await expect(two).rejects.toBe(b.signal.reason)
+    await sleep(10)
+    expect(pending.every((r) => r.signal!.aborted)).toBe(true)
+    fetch.delay = 0
+    const before = fetch.requests
+    expect(await file.readWhere(streetFilter(VACONE, SAN_GIOVANNI))).toHaveLength(53)
+    expect(fetch.requests).toBeGreaterThan(before)
+  })
+
+  it('drops the page index it holds with the asset when a file changed', async () => {
+    const fetch = fileFetch(ROOT)
+    const layout = fileLayout(readFileSync(join(ROOT, CIVICI_PATH)))
+    const index = await openIndex(ADDRESSES, fetch)
+    const read = (id: bigint) =>
+      index.run(async () => {
+        const file = await index.open('address-points')
+        await file.preparePageIndex(file.groupsWhere('codice_istat', vacone))
+        return file.readWhere(streetFilter(VACONE, id))
+      })
+    const pageIndexReads = () =>
+      fetch.log.filter((r) => r.url === CIVICI && layout.regionOfRequest(r) === 'page index')
+    await read(SAN_GIOVANNI)
+    expect(pageIndexReads()).toHaveLength(2)
+    const size = readFileSync(join(ROOT, CIVICI_PATH)).length
+    fetch.reportSize(CIVICI_PATH, size + 1, 1)
+    // Another street: its first page request finds the file changed.
+    expect((await read(468301n)).length).toBeGreaterThan(0)
+    expect(requestsTo(fetch, ADDRESSES)).toHaveLength(2)
+    // The new asset fetched the page index again, after the reload.
+    const reload = fetch.log.lastIndexOf(requestsTo(fetch, ADDRESSES)[1]!)
+    expect(pageIndexReads()).toHaveLength(4)
+    expect(pageIndexReads().every((r, i) => i < 2 || fetch.log.indexOf(r) > reload)).toBe(true)
+  })
+})
+
+describe('prefetch', () => {
+  it('runs a task that nobody waits for and ignores its failure', async () => {
+    const index = await openIndex(ADDRESSES, fileFetch(ROOT))
+    let ran: AbortSignal | undefined
+    index.prefetch(async (signal) => {
+      ran = signal
+      throw new Error('ignored')
+    })
+    await sleep(5)
+    expect(ran?.aborted).toBe(false)
+  })
+
+  it('aborts the signal of a task under way when the collection is loaded again', async () => {
+    const fetch = fileFetch(ROOT)
+    const index = await openIndex(ADDRESSES, fetch)
+    let signal: AbortSignal | undefined
+    index.prefetch(async (s) => {
+      signal = s
+    })
+    fetch.respond(VIE_PATH, 404)
+    await expect(
+      index.run(async () => {
+        await index.open('address-streets')
+      }),
+    ).rejects.toBeInstanceOf(StaleIndexError)
+    expect(signal?.aborted).toBe(true)
+    let next: AbortSignal | undefined
+    index.prefetch(async (s) => {
+      next = s
+    })
+    expect(next?.aborted).toBe(false)
   })
 })
 

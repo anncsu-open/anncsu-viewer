@@ -21,6 +21,7 @@ import {
 import { compressors } from '../src/parquet'
 import { matchWords } from '../src/fuzzy'
 import { fileFetch, type FileFetch } from './helpers/fileFetch'
+import { fileLayout } from './helpers/layout'
 
 // The typo matching runs through matchWords; a spy that calls it through shows when it runs.
 vi.mock('../src/fuzzy', { spy: true })
@@ -103,6 +104,53 @@ async function open(root = ROOT) {
   const fetch = fileFetch(root)
   const addresses = await openAddresses({ url: URL_, fetch })
   return { fetch, addresses }
+}
+
+const civiciLayout = fileLayout(civiciBytes)
+
+/** The requests for the page index of the access points. */
+const pageIndexRequests = (fetch: FileFetch) =>
+  fetch.log.filter(
+    (r) => r.url === CIVICI && civiciLayout.regionOfRequest(r) === 'page index' && !r.aborted,
+  )
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** Waits until every request made so far is answered or aborted, and its bytes are read. */
+async function settled(fetch: FileFetch) {
+  await vi.waitFor(() => expect(fetch.log.filter((r) => !r.status && !r.aborted)).toEqual([]), {
+    interval: 2,
+  })
+  await sleep(10)
+}
+
+/** Waits for the background prefetch: the page index of the comune, in two requests. */
+async function prefetched(fetch: FileFetch, count = 2) {
+  await vi.waitFor(() => expect(pageIndexRequests(fetch)).toHaveLength(count), { interval: 2 })
+  await settled(fetch)
+}
+
+/** The requests that asked for the same bytes of the same file more than once. */
+function repeated(fetch: FileFetch): string[] {
+  const seen = new Map<string, number>()
+  for (const r of fetch.log.filter((r) => !r.aborted)) {
+    seen.set(`${r.url} ${r.range}`, (seen.get(`${r.url} ${r.range}`) ?? 0) + 1)
+  }
+  return [...seen].filter(([, n]) => n > 1).map(([key, n]) => `${key} x${n}`)
+}
+
+/** Runs `work`, then waits a little, and returns the unhandled rejections seen meanwhile. */
+async function unhandledDuring(work: () => Promise<void>): Promise<unknown[]> {
+  const seen: unknown[] = []
+  const listener = (reason: unknown) => seen.push(reason)
+  process.on('unhandledRejection', listener)
+  try {
+    await work()
+    await sleep(50)
+  } finally {
+    process.off('unhandledRejection', listener)
+  }
+  return seen
 }
 
 const labels = (results: { label: string }[]) => results.map((r) => r.label)
@@ -905,6 +953,190 @@ describe('requests', () => {
     const [first] = await addresses.suggest(VACONE, 'san giovanni 1')
     expect(first).toMatchObject({ label: 'VIA SAN GIOVANNI 1' })
     expect(fetch.log.filter((r) => r.url === URL_)).toHaveLength(2)
+  })
+})
+
+describe('reading a street page by page', () => {
+  it("returns each street's access points as a full read gives them, in file order (Review Focus 1)", async () => {
+    const { addresses } = await open(ONE_COMUNE_ROOT)
+    const bytes = readFileSync(join(ONE_COMUNE_ROOT, CIVICI_PATH))
+    const all = await parquetReadObjects({
+      file: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length),
+      columns: ['street_id', 'id'],
+      compressors,
+    })
+    const streetIds = [...new Set(all.map((r) => Number(r.street_id)))]
+    // VIA SAN GIOVANNI ends one row group and starts the next.
+    expect(streetIds).toContain(468312)
+    expect(streetIds.length).toBeGreaterThan(20)
+    for (const streetId of streetIds) {
+      const found = await addresses.lookup({ codiceIstat: VACONE, streetId })
+      const expected = all.filter((r) => Number(r.street_id) === streetId)
+      expect(found.map((a) => a.id)).toEqual(expected.map((r) => Number(r.id)))
+    }
+  })
+
+  it('fetches the page index of the comune in the background once its streets are in', async () => {
+    const { fetch, addresses } = await open()
+    await addresses.streets(VACONE, 'san giov')
+    await prefetched(fetch)
+    // The footer of the access points, then their page index: nothing else yet.
+    expect(
+      fetch.log.filter((r) => r.url === CIVICI).map((r) => civiciLayout.regionOfRequest(r)),
+    ).toEqual(['footer', 'page index', 'page index'])
+  })
+
+  it('after the prefetch, reads a street with data-page requests only', async () => {
+    const { fetch, addresses } = await open()
+    await addresses.streets(VACONE, 'san giov')
+    await prefetched(fetch)
+    const before = fetch.log.length
+    const found = await addresses.lookup({ codiceIstat: VACONE, streetId: 468312 })
+    expect(found).toHaveLength(53)
+    const made = fetch.log.slice(before)
+    expect(made.length).toBeGreaterThan(0)
+    expect(made.map((r) => [r.url, civiciLayout.regionOfRequest(r)])).toEqual(
+      made.map(() => [CIVICI, 'pages']),
+    )
+  })
+
+  it('lets a number search join the prefetch under way, with each request made once', async () => {
+    const { fetch, addresses } = await open()
+    fetch.delay = 10
+    const found = await addresses.suggest(VACONE, 'via san giovanni 1')
+    expect(found[0]).toMatchObject({ label: 'VIA SAN GIOVANNI 1' })
+    await settled(fetch)
+    expect(pageIndexRequests(fetch)).toHaveLength(2)
+    expect(repeated(fetch)).toEqual([])
+  })
+
+  it('keeps the prefetch going when the search that started it is aborted (Review Focus 2)', async () => {
+    const { fetch, addresses } = await open()
+    fetch.delay = 10
+    const unhandled = await unhandledDuring(async () => {
+      // The user clears the comune while the number search waits for the access points.
+      const typing = new AbortController()
+      const pending = addresses.suggest(VACONE, 'san giovanni 1', { signal: typing.signal })
+      pending.catch(() => {})
+      await vi.waitFor(() => expect(fetch.log.some((r) => r.url === CIVICI)).toBe(true), {
+        interval: 1,
+      })
+      typing.abort()
+      await expect(pending).rejects.toBe(typing.signal.reason)
+      await prefetched(fetch)
+    })
+    expect(unhandled).toEqual([])
+    expect(fetch.log.filter((r) => r.url === CIVICI && r.aborted)).toEqual([])
+    const before = fetch.log.length
+    await addresses.lookup({ codiceIstat: VACONE, streetId: 468312 })
+    expect(fetch.log.slice(before).every((r) => civiciLayout.regionOfRequest(r) === 'pages')).toBe(
+      true,
+    )
+  })
+
+  it('reads nothing twice when a newer comune is chosen during the prefetch (Review Focus 2)', async () => {
+    const { fetch, addresses } = await open()
+    fetch.delay = 10
+    const unhandled = await unhandledDuring(async () => {
+      await addresses.streets(VACONE, 'via')
+      await addresses.streets(ROMA, 'casilina')
+      await prefetched(fetch, 4)
+    })
+    expect(unhandled).toEqual([])
+    expect(repeated(fetch)).toEqual([])
+    const before = fetch.log.length
+    const found = await addresses.lookup({ codiceIstat: ROMA, streetId: 909003 })
+    expect(found).toHaveLength(1938)
+    expect(fetch.log.slice(before).every((r) => civiciLayout.regionOfRequest(r) === 'pages')).toBe(
+      true,
+    )
+  })
+
+  it('makes each request once while every keystroke aborts the previous one (Review Focus 2)', async () => {
+    const { fetch, addresses } = await open()
+    fetch.delay = 15
+    const texts = ['s', 'sa', 'san', 'san g', 'san giov', 'san giovanni', 'san giovanni 1']
+    const calls: Promise<unknown>[] = []
+    let controller: AbortController | undefined
+    const unhandled = await unhandledDuring(async () => {
+      for (const text of texts) {
+        controller?.abort()
+        controller = new AbortController()
+        const call = addresses.suggest(VACONE, text, { signal: controller.signal })
+        call.catch(() => {})
+        calls.push(call)
+        await sleep(8)
+      }
+      await Promise.allSettled(calls)
+      await settled(fetch)
+    })
+    expect(unhandled).toEqual([])
+    const last = await calls.at(-1)
+    expect((last as Address[])[0]).toMatchObject({ label: 'VIA SAN GIOVANNI 1' })
+    expect(repeated(fetch)).toEqual([])
+  })
+
+  it('ignores a prefetch that fails, and leaves no unhandled rejection', async () => {
+    const { fetch, addresses } = await open()
+    fetch.respond(CIVICI_PATH, 500)
+    const unhandled = await unhandledDuring(async () => {
+      expect(await addresses.streets(VACONE, 'san giov')).toHaveLength(3)
+      await settled(fetch)
+    })
+    expect(unhandled).toEqual([])
+    expect(fetch.log.filter((r) => r.url === CIVICI).map((r) => r.status)).toEqual([500])
+    await expect(addresses.suggest(VACONE, 'san giovanni 1')).rejects.toThrow(/HTTP 500/)
+  })
+
+  it('drops the page index of the old file on a stale reload (Review Focus 2)', async () => {
+    const { fetch, addresses } = await open()
+    await addresses.streets(VACONE, 'san giov')
+    await prefetched(fetch)
+    fetch.reportSize(CIVICI_PATH, civiciBytes.length + 1, 1)
+    const found = await addresses.lookup({ codiceIstat: VACONE, streetId: 468312 })
+    expect(found).toHaveLength(53)
+    const loads = fetch.log.filter((r) => r.url === URL_)
+    expect(loads).toHaveLength(2)
+    // The new files' footer and page index were read again, after the reload.
+    const reload = fetch.log.indexOf(loads[1]!)
+    const after = fetch.log.slice(reload).filter((r) => r.url === CIVICI)
+    expect(after.map((r) => civiciLayout.regionOfRequest(r)).slice(0, 3)).toEqual([
+      'footer',
+      'page index',
+      'page index',
+    ])
+    expect(pageIndexRequests(fetch)).toHaveLength(4)
+  })
+
+  it('abandons a prefetch under way when the collection is reloaded', async () => {
+    const files = fileFetch(ROOT)
+    // The access points answer only once the gate opens.
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === CIVICI) await gate
+      return files(input, init)
+    }
+    const addresses = await openAddresses({ url: URL_, fetch })
+    const unhandled = await unhandledDuring(async () => {
+      await addresses.streets(VACONE, 'san giov')
+      // The streets file changes: the next read of it reloads the collection.
+      files.reportSize('indirizzi-index/2026-11-02/vie.parquet', 1, 1)
+      expect(await addresses.streets('001255', 'via')).not.toEqual([])
+      expect(files.log.filter((r) => r.url === URL_)).toHaveLength(2)
+      await sleep(10)
+      release()
+      await prefetched(files)
+    })
+    expect(unhandled).toEqual([])
+    // The old prefetch's footer request went out aborted; the new one read the footer and the page index.
+    const civici = files.log.filter((r) => r.url === CIVICI)
+    expect(civici[0]).toMatchObject({ aborted: true })
+    expect(civici.slice(1).map((r) => civiciLayout.regionOfRequest(r))).toEqual([
+      'footer',
+      'page index',
+      'page index',
+    ])
   })
 })
 

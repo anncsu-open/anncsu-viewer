@@ -1,12 +1,21 @@
 // Reads the Parquet assets of a geocoding index with HTTP range requests,
-// through hyparquet. Only the footer and the row groups a search needs are
-// fetched, and every fetched row group stays in memory. A footer or row group
-// is fetched once even when several calls ask for it at the same time, and
-// the fetch goes on while one of them still waits (see SharedRead).
+// through hyparquet. Only the footer and the row groups or pages a search
+// needs are fetched. Fetched row groups stay in memory, as do the rows a
+// filter matched and the page-index bytes held for a set of row groups. A
+// footer, row group or filter read is fetched once even when several calls
+// ask for it at the same time, and the fetch goes on while one of them still
+// waits (see SharedRead).
 
 import { decompress as decompressZstd } from 'fzstd'
 import { parquetMetadataAsync, parquetReadObjects } from 'hyparquet'
-import type { AsyncBuffer, Compressors, FileMetaData, ParquetRow, Statistics } from 'hyparquet'
+import type {
+  AsyncBuffer,
+  Compressors,
+  FileMetaData,
+  ParquetQueryFilter,
+  ParquetRow,
+  Statistics,
+} from 'hyparquet'
 import { joinOrStart, SharedRead } from './shared.js'
 import { loadCollection, type Collection, type IndexAsset } from './stac.js'
 
@@ -88,6 +97,29 @@ export interface ParquetAsset {
    * row to change it.
    */
   readRows(groups: readonly number[], options?: ReadOptions): Promise<Readonly<ParquetRow>[]>
+  /**
+   * The rows that match `filter`, in file order, read page by page: hyparquet
+   * keeps the row groups whose statistics allow a match, then the pages whose
+   * column index does, and fetches only those pages of the columns asked,
+   * plus their dictionary pages. A file without a page index reads whole
+   * column chunks of those groups instead. Rows are matched with strict
+   * equality, so int64 values in the filter must be bigint. The rows are kept
+   * per filter, not per group, and shared as readRows shares groups: calls
+   * with the same filter make one read, and an aborted call rejects at once
+   * while the read goes on for the others. Rows are frozen; the array is the
+   * caller's. Page-index bytes held by preparePageIndex come from memory.
+   */
+  readWhere(filter: ParquetQueryFilter, options?: ReadOptions): Promise<Readonly<ParquetRow>[]>
+  /**
+   * Fetches the column-index and offset-index bytes of `groups` and keeps
+   * them as long as the asset, so that readWhere on those groups fetches only
+   * data pages. Adjacent bytes go in one request: with the layout pyarrow
+   * writes, every column index and then every offset index, a run of adjacent
+   * groups costs two requests. Bytes held or being fetched are not fetched
+   * again, and a fetch under way is shared as readRows shares groups. A group
+   * without a page index adds nothing.
+   */
+  preparePageIndex(groups: readonly number[], options?: { signal?: AbortSignal }): Promise<void>
 }
 
 /**
@@ -138,16 +170,60 @@ async function readFooter(
   return parquetAsset(asset, metadata, ranges, size)
 }
 
-interface CachedGroup {
+/** Rows kept in memory under a row group or a filter, with the columns read. */
+interface CachedRows {
   /** The columns read, or null for all of them. */
   columns: Set<string> | null
   rows: ParquetRow[]
 }
 
-/** A row group being fetched, and the columns it asks for (null for all). */
-interface LoadingGroup {
-  read: SharedRead<CachedGroup>
+/** Rows being fetched, and the columns they ask for (null for all). */
+interface LoadingRows {
+  read: SharedRead<CachedRows>
   columns: Set<string> | null
+}
+
+/**
+ * Rows read once per key and kept, for row groups or for filters. A load
+ * joins the read under way for its key when that read asks for the columns,
+ * or starts a new one with those columns and the ones already held, so the
+ * cache only grows. What arrives is cached even when every caller has gone,
+ * so the next keystroke finds it.
+ */
+function rowCache<K>() {
+  const cache = new Map<K, CachedRows>()
+  const loading = new Map<K, LoadingRows>()
+  return {
+    /** The rows of `key` when they are in memory with at least `columns`. */
+    cached(key: K, columns: string[] | undefined): CachedRows | undefined {
+      const held = cache.get(key)
+      return covers(held, columns) ? held : undefined
+    },
+
+    load(
+      key: K,
+      columns: string[] | undefined,
+      signal: AbortSignal | undefined,
+      read: (columns: string[] | undefined, signal: AbortSignal) => Promise<ParquetRow[]>,
+    ): Promise<CachedRows> {
+      const held = loading.get(key)
+      if (held?.read.joinable && hasColumns(held.columns, columns)) return held.read.join(signal)
+      const asked = union(columns, cache.get(key)?.columns)
+      const shared = new SharedRead(async (own) => {
+        const rows = (await read(asked, own)).map(freeze)
+        const merged = merge(cache.get(key), { columns: asked ? new Set(asked) : null, rows })
+        cache.set(key, merged)
+        return merged
+      })
+      const entry: LoadingRows = { read: shared, columns: asked ? new Set(asked) : null }
+      const done = () => {
+        if (loading.get(key) === entry) loading.delete(key)
+      }
+      shared.promise.then(done, done)
+      loading.set(key, entry)
+      return shared.join(signal)
+    },
+  }
 }
 
 function parquetAsset(
@@ -162,16 +238,12 @@ function parquetAsset(
     groupStarts.push(rows)
     rows += Number(group.num_rows)
   }
-  const cache = new Map<number, CachedGroup>()
-  const loading = new Map<number, LoadingGroup>()
+  const byGroup = rowCache<number>()
+  const byFilter = rowCache<string>()
 
-  const readGroup = async (
-    group: number,
-    columns: string[] | undefined,
-    signal: AbortSignal | undefined,
-  ): Promise<CachedGroup> => {
+  const readGroup = (group: number) => (columns: string[] | undefined, signal: AbortSignal) => {
     const rowStart = groupStarts[group]!
-    const rows = await parquetReadObjects({
+    return parquetReadObjects({
       file: ranges.buffer(size, signal),
       metadata,
       rowStart,
@@ -179,34 +251,25 @@ function parquetAsset(
       columns,
       compressors,
     })
-    return { columns: columns ? new Set(columns) : null, rows: rows.map(freeze) }
   }
 
-  /**
-   * The group with at least `columns`, from the fetch under way when it asks
-   * for them, or from a new one. What arrives is cached even when every
-   * caller has gone, so the next keystroke finds it.
-   */
-  const loadGroup = (
-    group: number,
-    columns: string[] | undefined,
-    signal: AbortSignal | undefined,
-  ): Promise<CachedGroup> => {
-    const held = loading.get(group)
-    if (held?.read.joinable && hasColumns(held.columns, columns)) return held.read.join(signal)
-    const asked = union(columns, cache.get(group)?.columns)
-    const read = new SharedRead(async (shared) => {
-      const merged = merge(cache.get(group), await readGroup(group, asked, shared))
-      cache.set(group, merged)
-      return merged
-    })
-    const entry: LoadingGroup = { read, columns: asked ? new Set(asked) : null }
-    const done = () => {
-      if (loading.get(group) === entry) loading.delete(group)
+  const readFiltered =
+    (filter: ParquetQueryFilter) => (columns: string[] | undefined, signal: AbortSignal) =>
+      parquetReadObjects({
+        file: ranges.buffer(size, signal),
+        metadata,
+        columns,
+        compressors,
+        filter,
+        usePageIndex: true,
+      })
+
+  const checkGroups = (wanted: readonly number[]) => {
+    for (const g of wanted) {
+      if (!Number.isInteger(g) || g < 0 || g >= metadata.row_groups.length) {
+        throw new RangeError(`${asset.url} has no row group ${g}`)
+      }
     }
-    read.promise.then(done, done)
-    loading.set(group, entry)
-    return read.join(signal)
   }
 
   return {
@@ -233,32 +296,79 @@ function parquetAsset(
     async readRows(groups, { columns, signal } = {}) {
       signal?.throwIfAborted()
       const wanted = [...new Set(groups)].sort((a, b) => a - b)
-      for (const g of wanted) {
-        if (!Number.isInteger(g) || g < 0 || g >= metadata.row_groups.length) {
-          throw new RangeError(`${asset.url} has no row group ${g}`)
-        }
-      }
+      checkGroups(wanted)
       // Every group is waited for, so that a failure in one does not leave
-      // the others' fetches unawaited. Groups that arrive are cached by
-      // loadGroup even when this call fails or is aborted.
+      // the others' fetches unawaited. Groups that arrive are cached even
+      // when this call fails or is aborted.
       const settled = await Promise.allSettled(
-        wanted.map((g) => {
-          const cached = cache.get(g)
-          return covers(cached, columns) ? cached! : loadGroup(g, columns, signal)
-        }),
+        wanted.map(
+          (g) => byGroup.cached(g, columns) ?? byGroup.load(g, columns, signal, readGroup(g)),
+        ),
       )
       signal?.throwIfAborted()
-      const read: CachedGroup[] = []
+      const read: CachedRows[] = []
       for (const result of settled) {
         if (result.status === 'rejected') throw result.reason
         read.push(result.value)
       }
       return read.flatMap((entry) => entry.rows)
     },
+
+    async readWhere(filter, { columns, signal } = {}) {
+      signal?.throwIfAborted()
+      const key = filterKey(filter)
+      const entry =
+        byFilter.cached(key, columns) ??
+        (await byFilter.load(key, columns, signal, readFiltered(filter)))
+      signal?.throwIfAborted()
+      return entry.rows.slice()
+    },
+
+    async preparePageIndex(groups, { signal } = {}) {
+      signal?.throwIfAborted()
+      const wanted = [...new Set(groups)].sort((a, b) => a - b)
+      checkGroups(wanted)
+      await ranges.hold(pageIndexSpans(metadata, wanted), signal)
+    },
   }
 }
 
-function covers(cached: CachedGroup | undefined, columns: string[] | undefined): boolean {
+/** A key for a filter: the same for equal filters, with bigint told apart from text. */
+function filterKey(filter: ParquetQueryFilter): string {
+  return JSON.stringify(filter, (_, value: unknown) =>
+    typeof value === 'bigint' ? { bigint: String(value) } : value,
+  )
+}
+
+/**
+ * The byte spans of the column indexes and offset indexes of `groups`, with
+ * adjacent indexes merged into one span.
+ */
+function pageIndexSpans(metadata: FileMetaData, groups: readonly number[]): Span[] {
+  const spans: Span[] = []
+  for (const g of groups) {
+    for (const chunk of metadata.row_groups[g]!.columns) {
+      if (chunk.column_index_offset !== undefined && chunk.column_index_length) {
+        const start = Number(chunk.column_index_offset)
+        spans.push([start, start + chunk.column_index_length])
+      }
+      if (chunk.offset_index_offset !== undefined && chunk.offset_index_length) {
+        const start = Number(chunk.offset_index_offset)
+        spans.push([start, start + chunk.offset_index_length])
+      }
+    }
+  }
+  spans.sort((a, b) => a[0] - b[0])
+  const merged: Span[] = []
+  for (const [start, end] of spans) {
+    const last = merged.at(-1)
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end)
+    else merged.push([start, end])
+  }
+  return merged
+}
+
+function covers(cached: CachedRows | undefined, columns: string[] | undefined): boolean {
   return cached !== undefined && hasColumns(cached.columns, columns)
 }
 
@@ -268,14 +378,18 @@ function hasColumns(held: Set<string> | null, columns: string[] | undefined): bo
   return columns !== undefined && columns.every((c) => held.has(c))
 }
 
-/** The columns to fetch for a group: those asked plus those already held, so the cache only grows. */
+/** The columns to fetch for a key: those asked plus those already held, so the cache only grows. */
 function union(columns: string[] | undefined, held: Set<string> | null | undefined) {
   if (columns === undefined) return undefined
   return [...new Set([...columns, ...(held ?? [])])]
 }
 
-/** Two reads of the same group with different columns can end in either order: keep both. */
-function merge(old: CachedGroup | undefined, fresh: CachedGroup): CachedGroup {
+/**
+ * Two reads of the same key with different columns can end in either order:
+ * keep both. They give the same rows in the same order, whole groups or the
+ * rows one filter matches.
+ */
+function merge(old: CachedRows | undefined, fresh: CachedRows): CachedRows {
   if (!old || covers(fresh, old.columns === null ? undefined : [...old.columns])) return fresh
   return {
     columns: fresh.columns && old.columns ? new Set([...old.columns, ...fresh.columns]) : null,
@@ -294,19 +408,40 @@ function freeze(row: ParquetRow): ParquetRow {
   return Object.freeze(row)
 }
 
+/** A byte range `[start, end)` of a file. */
+type Span = [number, number]
+
 interface RangeReader {
-  /** An AsyncBuffer over the file whose requests carry `signal`. */
+  /**
+   * An AsyncBuffer over the file whose requests carry `signal`. A slice that
+   * held bytes cover is answered from them.
+   */
   buffer(size: number, signal: AbortSignal | undefined): AsyncBuffer
   /** The last `length` bytes and the file size, for a file of unknown size. */
   tail(
     length: number,
     signal: AbortSignal | undefined,
   ): Promise<{ body: ArrayBuffer; start: number; total: number }>
+  /**
+   * Fetches the parts of `spans` not yet held or being fetched, one request
+   * each, and keeps them as long as the reader. Resolves when all of `spans`
+   * is in memory. A fetch under way is shared: an aborted caller rejects at
+   * once, and the fetch is aborted once every caller has aborted.
+   */
+  hold(spans: readonly Span[], signal: AbortSignal | undefined): Promise<void>
+}
+
+/** Bytes held in memory, or being fetched to be held. */
+interface Held {
+  start: number
+  end: number
+  read: SharedRead<ArrayBuffer>
 }
 
 function rangeReader(fetch: Fetch, asset: IndexAsset): RangeReader {
   // What the reader takes the size to be: the collection's, or the first one seen.
   let expected = asset.size
+  const held: Held[] = []
 
   const get = async (range: string, signal: AbortSignal | undefined) => {
     const response = await fetch(asset.url, { headers: { Range: range }, signal })
@@ -333,18 +468,80 @@ function rangeReader(fetch: Fetch, asset: IndexAsset): RangeReader {
     return { body: await response.arrayBuffer(), total: actual }
   }
 
+  const getSlice = async (start: number, end: number, signal: AbortSignal | undefined) => {
+    const { body } = await get(`bytes=${start}-${end - 1}`, signal)
+    if (body.byteLength !== end - start) {
+      throw new Error(`${asset.url}: asked for ${end - start} bytes, got ${body.byteLength}`)
+    }
+    return body
+  }
+
+  /** The held entries that together cover `[start, end)`, in order, or undefined. */
+  const covering = (start: number, end: number): Held[] | undefined => {
+    const found: Held[] = []
+    for (let at = start; at < end;) {
+      const next = held.find((h) => h.read.joinable && h.start <= at && at < h.end)
+      if (!next) return undefined
+      found.push(next)
+      at = next.end
+    }
+    return found
+  }
+
+  /** The parts of `[start, end)` that no held entry covers. */
+  const gaps = (start: number, end: number): Span[] => {
+    const parts: Span[] = []
+    let at = start
+    const overlapping = held
+      .filter((h) => h.read.joinable && h.start < end && start < h.end)
+      .sort((a, b) => a.start - b.start)
+    for (const h of overlapping) {
+      if (h.start > at) parts.push([at, h.start])
+      at = Math.max(at, h.end)
+    }
+    if (at < end) parts.push([at, end])
+    return parts
+  }
+
+  const fromHeld = async (
+    entries: Held[],
+    start: number,
+    end: number,
+    signal: AbortSignal | undefined,
+  ): Promise<ArrayBuffer> => {
+    const bodies = await Promise.all(entries.map((h) => h.read.join(signal)))
+    if (entries.length === 1) {
+      return bodies[0]!.slice(start - entries[0]!.start, end - entries[0]!.start)
+    }
+    const out = new Uint8Array(end - start)
+    entries.forEach((h, i) => {
+      const from = Math.max(start, h.start)
+      const to = Math.min(end, h.end)
+      out.set(new Uint8Array(bodies[i]!, from - h.start, to - from), from - start)
+    })
+    return out.buffer
+  }
+
   return {
-    buffer: (size, signal) => ({
-      byteLength: size,
-      async slice(start, end = size) {
-        if (end <= start) return new ArrayBuffer(0)
-        const { body } = await get(`bytes=${start}-${end - 1}`, signal)
-        if (body.byteLength !== end - start) {
-          throw new Error(`${asset.url}: asked for ${end - start} bytes, got ${body.byteLength}`)
-        }
-        return body
-      },
-    }),
+    buffer: (size, signal) => {
+      // A page read can ask for the same bytes twice: hyparquet fetches a
+      // column's dictionary page again for each run of pages in a row group.
+      const asked = new Map<string, Promise<ArrayBuffer>>()
+      return {
+        byteLength: size,
+        slice(start, end = size) {
+          if (end <= start) return new ArrayBuffer(0)
+          const key = `${start}-${end}`
+          let bytes = asked.get(key)
+          if (!bytes) {
+            const entries = covering(start, end)
+            bytes = entries ? fromHeld(entries, start, end, signal) : getSlice(start, end, signal)
+            asked.set(key, bytes)
+          }
+          return bytes
+        },
+      }
+    },
 
     async tail(length, signal) {
       const { body, total } = await get(`bytes=-${length}`, signal)
@@ -353,6 +550,25 @@ function rangeReader(fetch: Fetch, asset: IndexAsset): RangeReader {
       }
       expected ??= total
       return { body, start: total - body.byteLength, total }
+    },
+
+    async hold(spans, signal) {
+      const wanted = new Set<Held>()
+      for (const [start, end] of spans) {
+        if (end <= start) continue
+        for (const [from, to] of gaps(start, end)) {
+          const read = new SharedRead((shared) => getSlice(from, to, shared))
+          const entry: Held = { start: from, end: to, read }
+          held.push(entry)
+          // A fetch that fails or is given up is forgotten: the next caller fetches again.
+          read.promise.catch(() => {
+            const at = held.indexOf(entry)
+            if (at >= 0) held.splice(at, 1)
+          })
+        }
+        for (const entry of covering(start, end)!) wanted.add(entry)
+      }
+      await Promise.all([...wanted].map((entry) => entry.read.join(signal)))
     },
   }
 }
@@ -377,6 +593,14 @@ export interface IndexReader {
    * `open` inside, so that the second run reads the new files.
    */
   run<T>(task: () => Promise<T>, options?: { signal?: AbortSignal }): Promise<T>
+  /**
+   * Starts `task` and does not wait for it, for a read that saves a later
+   * call a round trip. No call waits for it and its failure is ignored. Its
+   * signal is aborted when the collection is loaded again, since what it
+   * reads then belongs to files that were replaced; `task` passes it to its
+   * reads so that callers' aborts leave them running.
+   */
+  prefetch(task: (signal: AbortSignal) => Promise<unknown>): void
 }
 
 /** Loads a collection and opens its assets on demand, reloading it when its files change. */
@@ -389,6 +613,8 @@ export async function openIndex(
   let opened = new Map<string, ParquetAsset>()
   let opening = new Map<string, SharedRead<ParquetAsset>>()
   let generation = 0
+  // Aborted on a reload, to abandon the prefetches of the files it replaces.
+  let lifetime = new AbortController()
 
   const reload = async (seen: number, signal: AbortSignal | undefined) => {
     const fresh = await loadCollection(url, fetch, { signal, reload: true })
@@ -398,6 +624,8 @@ export async function openIndex(
     opened = new Map()
     opening = new Map()
     generation++
+    lifetime.abort()
+    lifetime = new AbortController()
   }
 
   return {
@@ -436,6 +664,10 @@ export async function openIndex(
         if (generation === seen) await reload(seen, signal)
         return await task()
       }
+    },
+
+    prefetch(task) {
+      task(lifetime.signal).catch(() => {})
     },
   }
 }

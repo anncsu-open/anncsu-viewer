@@ -2,8 +2,14 @@
 
 What a browser downloads to search the geocoding index, measured on the
 2026-11-02 ANNCSU release (20,728,959 access points, 781,923 streets, 5,502
-comuni). The numbers come from the Parquet footers, as a range-reading client
-plans its requests:
+comuni). The first four sections are the phase 1 measurements, taken from the
+Parquet footers as a range-reading client plans its requests, on the file as
+it was first built (406 MiB, access-point groups of two data pages per
+column). They record why the row groups have the sizes they have. Phase 4, at
+the end, covers the layout the file has now and what a street costs with it.
+The phase 1 numbers come from `scripts/measure_geocoding_index.py`; the phase 4
+numbers come from `packages/geocoder/scripts/measure-street-reads.ts`, described
+in that section. The phase 1 script is run as:
 
 ```bash
 uv run scripts/measure_geocoding_index.py data/gazetteer/2026-11-02/comuni.parquet \
@@ -24,9 +30,12 @@ street.
 |---|---|---|---|---|
 | `gazetteer/2026-11-02/comuni.parquet` | 5,821 (5,502 comuni and 319 alternate spellings) | 2 of 4096 | 5 KiB | 341 KiB |
 | `indirizzi-index/2026-11-02/vie.parquet` | 786,969 (781,923 streets and 5,046 other-language names) | 193 of 4096 | 325 KiB | 41 MiB |
-| `indirizzi-index/2026-11-02/civici.parquet` | 20,728,959 | 633 of 32768 | 757 KiB | 406 MiB |
+| `indirizzi-index/2026-11-02/civici.parquet` | 20,728,959 | 633 of 32768 | 744 KiB | 317 MiB |
 
-The build takes about 20 seconds and 2.7 GB of memory on a laptop.
+The sizes are those of the current file, written with the page layout of
+phase 4. The first build gave 757 KiB and 406 MiB for `civici.parquet`, and
+the phase 1 sections below use those figures. The build takes about 20 seconds
+and 2.7 GB of memory on a laptop.
 
 ## Choosing the row-group sizes
 
@@ -51,15 +60,19 @@ read 850 KiB of streets instead of 215 KiB.
 
 ## The chosen layout
 
+Phase 1 figures, on the first build of `civici.parquet`. The access-point
+columns here are whole row groups of 725 KB to 730 KB; phase 4 reads pages
+instead.
+
 | Comune | Streets: groups / requests / bytes | Longest street (access points) | Its access points: groups / requests / bytes | First address |
 |---|---|---|---|---|
 | Vacone (057072) | 1 / 1 / 215 KiB | 468306 (79) | 1 / 1 / 678 KiB | 2,316 KiB |
 | Median comune (018121) | 1 / 1 / 215 KiB | 729628 (305) | 1 / 1 / 704 KiB | 2,343 KiB |
 | Roma (058091) | 5 / 1 / 1,132 KiB | 909003 (1,938) | 3 / 3 / 2,143 KiB | 4,699 KiB |
 
-After the first search, the footers and the comune's streets are in the
-client's cache: another street of the same comune costs one access-point
-group, under 700 KiB.
+In phase 1 a client kept the footers and the comune's streets after the first
+search, and read one access-point group, under 700 KiB, for another street of
+the same comune. Phase 4 replaces that read with page reads.
 
 ### Against the targets of the design
 
@@ -73,7 +86,8 @@ group, under 700 KiB.
   safe. The streets file could carry the index of the access-point row groups
   each street occupies, as the gazetteer contract's `geometry_ref` does for
   boundaries, and a client would then fetch exactly those groups. That is a
-  decision for the package (phase 2).
+  decision for the package (phase 2). Phase 4 did not need it: the page
+  index narrows the read to the pages of the street.
 
 ## Today's search, for comparison
 
@@ -87,8 +101,109 @@ the chosen comune:
 
 The index costs more for a small comune's first search and much less for a
 large one, because it never downloads the addresses of streets the user is
-not looking for. Later searches in the same comune cost one access-point
-group at most, where today they cost nothing once the tiles are loaded.
+not looking for. Later searches in the same comune cost something where today
+they cost nothing once the tiles are loaded: in phase 1 one access-point group
+at most, with the page layout of phase 4 one round of page reads for each
+street not seen before (see below).
+
+## Phase 4: page reads of the access points
+
+Phase 1 left a street's house numbers as the slowest step: a whole row group
+of `civici.parquet` is 725 KB to 730 KB, and on a link of 4 Mbit/s with 100
+ms a round trip (the model the spike used: 100 ms from request to first byte,
+then the transfers in flight share the 4 Mbit/s) VIA APPIA NUOVA in Rome took
+6.1 s and VIA SAN GIOVANNI in Vacone 3.1 s. About 450 KB of each
+group were the dictionary pages of `id`, `lon` and `lat`, and a page read
+fetches the whole dictionary page of a column chunk.
+
+### The layout
+
+`civici.parquet` is rewritten with these settings, and nothing else about it
+changes (columns, sort, statistics, declared sort and row groups of 32,768
+rows stay):
+
+- no dictionary on `id`, `lon` and `lat`; the dictionary stays on
+  `codice_istat`, `street_id`, `number`, `suffix`, `specificita` and `metrico`
+  (`out_of_bounds` is a boolean and never has one);
+- data pages of about 16 KB and at most 2,048 rows, so a full column chunk has
+  16 data pages. Without the row cap, the dictionary-encoded `codice_istat`
+  and `street_id` pages, which are runs of small indices, would stay under
+  the byte limit and reach pyarrow's default of 20,000 rows, and the column
+  index could not narrow a street below half a row group;
+- the page index (column index and offset index) on every column chunk.
+
+| | Before | Now |
+|---|---|---|
+| Size | 425,296,173 bytes (406 MiB) | 332,682,279 bytes (317 MiB) |
+| Footer | 775,655 bytes | 761,563 bytes |
+| Row groups | 633 of 32,768 rows | 633 of 32,768 rows |
+| Data pages per full column chunk | 2 | 16 |
+
+The file is 22% smaller, almost all of it from dropping the three
+dictionaries. `vie.parquet` and the gazetteer are unchanged.
+
+### What a street waits for
+
+The package reads a street with `parquetReadObjects` and a filter on
+`codice_istat` and `street_id`, with `usePageIndex: true`. Once a comune's
+streets are in memory it fetches in the background the footer of
+`civici.parquet` and the page index of that comune's row groups, so choosing a
+street costs only its data pages and their dictionary pages. The script
+`packages/geocoder/scripts/measure-street-reads.ts` reproduces the table on
+the same link model; each street is read by the package itself, and its rows
+equal those of a read of the whole row groups.
+
+A street takes 16 to 52 requests, and a browser does not always send them all
+at once. The script runs every street under two models of the connection. "Multiplexed"
+is HTTP/2 or HTTP/3, where all requests go out together. "6 connections" is
+HTTP/1.1, where a browser keeps at most six requests in flight per origin and
+the rest queue; the model takes the six connections as already open and adds no
+TLS setup, so it is a lower bound. The default data host, the r2.dev URL in
+`src/config.ts`, negotiates HTTP/1.1 (checked with curl: no HTTP/2, no
+`Alt-Svc`), so the 6-connection waits are the ones to expect from it. A custom
+domain in front of the bucket would give HTTP/2 and HTTP/3.
+
+Waits are given as multiplexed / over 6 connections.
+
+| Street | Prefetch (footer and page index) | Street after the prefetch | Street with no prefetch |
+|---|---|---|---|
+| Roma, VIA APPIA NUOVA (1,214 points) | 843 KB, 3 requests, 1.89 s / 1.89 s | 150 KB, 48 requests, 1 round, 0.40 s / 0.95 s | 993 KB, 51 requests, 3 rounds, 2.29 s / 2.79 s |
+| Roma, VIA CASILINA (1,938) | 843 KB, 3 requests, 1.89 s / 1.89 s | 152 KB, 48 requests, 1 round, 0.40 s / 0.93 s | 995 KB, 51 requests, 3 rounds, 2.29 s / 2.85 s |
+| Roma, VIA DEL CORSO (414) | 843 KB, 3 requests, 1.89 s / 1.89 s | 114 KB, 48 requests, 1 round, 0.33 s / 0.93 s | 957 KB, 51 requests, 3 rounds, 2.21 s / 2.81 s |
+| Roma, VIA ANTONIO BERTOLONI (86; straddles a row-group boundary) | 843 KB, 3 requests, 1.89 s / 1.89 s | 152 KB, 52 requests, 1 round, 0.40 s / 1.00 s | 995 KB, 55 requests, 3 rounds, 2.29 s / 2.91 s |
+| Vacone, VIA SAN GIOVANNI (53) | 767 KB, 3 requests, 1.73 s / 1.73 s | 66 KB, 16 requests, 1 round, 0.23 s / 0.41 s | 833 KB, 19 requests, 3 rounds, 1.97 s / 2.14 s |
+| Retorbido, VIA FONTI (305; median comune, longest street) | 767 KB, 3 requests, 1.73 s / 1.73 s | 69 KB, 16 requests, 1 round, 0.24 s / 0.41 s | 836 KB, 19 requests, 3 rounds, 1.97 s / 2.15 s |
+
+Before the change the same two streets waited 6.1 s (Rome) and 3.1 s (Vacone).
+The prefetch runs while the user is still typing, so it is on the user's path
+only for a number typed within about two seconds of the streets arriving, and
+that search joins the prefetch under way instead of repeating it. Most Roma
+streets cost 48 requests in one round, because the two groups that straddle a
+boundary between comuni still cost one page per column each. VIA ANTONIO
+BERTOLONI, which straddles one of Rome's internal row-group boundaries, costs
+52 requests, still one round: 152 KB, 0.40 s multiplexed and 1.00 s over 6
+connections. Over 6 connections a Roma street waits 0.93 s to 1.00 s, against
+0.33 s to 0.40 s multiplexed; Vacone and Retorbido wait 0.41 s against 0.23 s
+and 0.24 s. The waits come from the model; they have not been measured in a
+browser against R2.
+
+### What it costs
+
+- Each street not seen before costs one round of page reads, 0.2 s to 0.4 s
+  multiplexed and 0.4 s to 1.0 s over 6 connections on the model. A row
+  group read once used to serve every later street in the same groups. A
+  second number on the same street, or the street list, costs nothing.
+- A street takes 16 to 52 requests: 16 for a street of a small comune such as
+  Vacone, 48 to 52 for one in Roma. They go out together only over HTTP/2 or
+  HTTP/3; over HTTP/1.1, which the r2.dev URL negotiates, they go six at a time.
+  Each counts as a read operation on R2.
+- The 762 KB footer of `civici.parquet` is fetched when a comune's streets
+  load, even if the user never types a number. In national mode, typing only
+  the name of a comune does not load streets, so it does not trigger it.
+- An index file written without small pages and a page index (any release
+  before this one) still reads correctly, but loses the cache of whole row
+  groups: each new street rereads its groups' column chunks, at least 1.8 MB
+  for a Rome street.
 
 ## Interoperability with @cngeo/geocoder-core
 

@@ -12,12 +12,12 @@
     },
     "civici": {
       "href": "./2026-11-02/civici.parquet",
-      "size": 425296173,
-      "checksum": "1220637458c540a3db34f4b764066b935b61c59ec154ff6b0d97c7104301fca1b5c8",
+      "size": 332682279,
+      "checksum": "1220c1da07e75f7ddba8be161861b0899e5b84935dac9812e75e5f63b4741f0af87b",
       "rows": 20728959,
       "row_groups": 633,
       "row_group_rows": 32768,
-      "footer_metadata_bytes": 775655
+      "footer_metadata_bytes": 761563
     }
   }
 }

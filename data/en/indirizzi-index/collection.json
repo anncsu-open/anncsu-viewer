@@ -178,8 +178,8 @@
         "data",
         "address-points"
       ],
-      "file:size": 425296173,
-      "file:checksum": "1220637458c540a3db34f4b764066b935b61c59ec154ff6b0d97c7104301fca1b5c8",
+      "file:size": 332682279,
+      "file:checksum": "1220c1da07e75f7ddba8be161861b0899e5b84935dac9812e75e5f63b4741f0af87b",
       "table:row_count": 20728959,
       "table:columns": [
         {
@@ -243,7 +243,7 @@
       ],
       "address_index:row_groups": 633,
       "address_index:row_group_rows": 32768,
-      "address_index:footer_metadata_bytes": 775655
+      "address_index:footer_metadata_bytes": 761563
     }
   },
   "links": [

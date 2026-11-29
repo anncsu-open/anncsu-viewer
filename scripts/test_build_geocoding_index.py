@@ -3,7 +3,7 @@
 # dependencies = [
 #     "duckdb==2.0.0",
 #     "jsonschema",
-#     "pyarrow",
+#     "pyarrow==26.0.1",
 #     "pytest",
 # ]
 # ///
@@ -17,6 +17,7 @@ column names and types, and a synthetic comuni.json.
 """
 
 import hashlib
+import inspect
 import json
 from pathlib import Path
 
@@ -547,10 +548,12 @@ def streets(tmp_path):
 
 @pytest.fixture
 def access_points(tmp_path):
+    # Two rows per page, so a four-row group holds two pages per column.
     facts = build_access_points(
         write_addresses(tmp_path / "addresses.parquet"),
         tmp_path / "civici.parquet",
         row_group_rows=4,
+        max_rows_per_page=2,
     )
     return facts, pq.read_table(facts["path"]).to_pylist()
 
@@ -559,6 +562,67 @@ def declared_sort(path):
     metadata = pq.ParquetFile(path).metadata
     names = [metadata.schema.column(i).name for i in range(metadata.num_columns)]
     return names, [names[s.column_index] for s in metadata.row_group(0).sorting_columns]
+
+
+def read_varint(buf, pos):
+    value = shift = 0
+    while True:
+        byte = buf[pos]
+        pos += 1
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return value, pos
+        shift += 7
+
+
+def read_struct(buf, pos):
+    """Parse a Thrift compact struct into {field id: int}, skipping what is not an int."""
+    fields, last = {}, 0
+    while True:
+        header = buf[pos]
+        pos += 1
+        if header == 0:
+            return fields, pos
+        kind, delta = header & 0x0F, header >> 4
+        if delta:
+            last += delta
+        else:
+            raw, pos = read_varint(buf, pos)
+            last = (raw >> 1) ^ -(raw & 1)
+        if kind in (1, 2):
+            fields[last] = kind == 1
+        elif kind == 3:
+            pos += 1
+        elif kind in (4, 5, 6):
+            raw, pos = read_varint(buf, pos)
+            fields[last] = (raw >> 1) ^ -(raw & 1)
+        elif kind == 7:
+            pos += 8
+        elif kind == 8:
+            size, pos = read_varint(buf, pos)
+            pos += size
+        elif kind == 12:
+            _, pos = read_struct(buf, pos)
+        else:
+            raise ValueError(f"unsupported Thrift type {kind}")
+
+
+def pages_of(path, group, column):
+    """The page types of one column chunk, read from its page headers.
+
+    pyarrow does not expose the offset index, so the headers are the way to
+    count pages. Type 0 and 3 are data pages, 2 is the dictionary page.
+    """
+    chunk = pq.ParquetFile(path).metadata.row_group(group).column(column)
+    start = chunk.dictionary_page_offset if chunk.has_dictionary_page else chunk.data_page_offset
+    end = start + chunk.total_compressed_size
+    buf = Path(path).read_bytes()
+    types, pos = [], start
+    while pos < end:
+        header, pos = read_struct(buf, pos)
+        types.append(header[1])
+        pos += header[3]
+    return types
 
 
 class TestStreets:
@@ -655,6 +719,45 @@ class TestAccessPoints:
         metadata = pq.ParquetFile(facts["path"]).metadata
         sizes = [metadata.row_group(g).num_rows for g in range(metadata.num_row_groups)]
         assert sizes[:-1] == [4] * (len(sizes) - 1)
+
+
+    def test_no_dictionary_on_id_lon_lat(self, access_points):
+        facts, _ = access_points
+        metadata = pq.ParquetFile(facts["path"]).metadata
+        names = [metadata.schema.column(i).name for i in range(metadata.num_columns)]
+        # out_of_bounds is a boolean, which Parquet never dictionary-encodes.
+        for g in range(metadata.num_row_groups):
+            for name in names:
+                chunk = metadata.row_group(g).column(names.index(name))
+                plain = name in ("id", "lon", "lat", "out_of_bounds")
+                assert chunk.has_dictionary_page != plain, (g, name)
+                assert chunk.dictionary_page_offset is None or not plain, (g, name)
+                encodings = set(chunk.encodings)
+                assert ("PLAIN_DICTIONARY" in encodings or "RLE_DICTIONARY" in encodings) != plain, (g, name)
+                assert (2 in pages_of(facts["path"], g, names.index(name))) != plain, (g, name)
+
+    def test_pages_are_cut_at_the_row_limit(self, access_points):
+        facts, _ = access_points
+        metadata = pq.ParquetFile(facts["path"]).metadata
+        names = [metadata.schema.column(i).name for i in range(metadata.num_columns)]
+        full = metadata.row_group(0)
+        assert full.num_rows == 4
+        for name in names:
+            data = [t for t in pages_of(facts["path"], 0, names.index(name)) if t != 2]
+            assert len(data) == 2, name
+
+    def test_page_index_is_written(self, access_points):
+        facts, _ = access_points
+        metadata = pq.ParquetFile(facts["path"]).metadata
+        for g in range(metadata.num_row_groups):
+            for c in range(metadata.num_columns):
+                chunk = metadata.row_group(g).column(c)
+                assert chunk.has_column_index and chunk.has_offset_index, (g, c)
+
+    def test_pyarrow_takes_max_rows_per_page(self):
+        # The page limit is what keeps a street's pages few; a pyarrow that
+        # lacks the option would write 20,000-row pages without saying so.
+        assert "max_rows_per_page" in inspect.signature(pq.ParquetWriter.__init__).parameters
 
 
 class TestCli:

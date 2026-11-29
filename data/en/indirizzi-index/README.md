@@ -9,7 +9,7 @@ The `codice_istat` column holds the `feature_id` of the `gazetteer` collection: 
 | File | Rows | Row groups | Size |
 |---|---|---|---|
 | [`vie.parquet`](../../indirizzi-index/2026-11-02/vie.parquet) | 786,969 | 193 × 4,096 rows | 42.7 MB |
-| [`civici.parquet`](../../indirizzi-index/2026-11-02/civici.parquet) | 20,728,959 | 633 × 32,768 rows | 425.3 MB |
+| [`civici.parquet`](../../indirizzi-index/2026-11-02/civici.parquet) | 20,728,959 | 633 × 32,768 rows | 332.7 MB |
 
 The files have no geometry column. The position of a street is the `bbox` of
 its access points; the position of an access point is its `lon`, `lat` pair.

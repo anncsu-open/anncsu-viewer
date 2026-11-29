@@ -174,7 +174,7 @@ test('shows an address chosen before the map is ready', async ({ page }) => {
   await shown
 })
 
-test("reads a comune's streets once", async ({ page }) => {
+test("reads a comune's streets once, and a street's numbers once", async ({ page }) => {
   await page.goto('/')
   await chooseComune(page, 'Vacone')
   const input = searchInput(page)
@@ -185,17 +185,20 @@ test("reads a comune's streets once", async ({ page }) => {
   page.on('request', (request) => {
     if (request.url().includes('/indirizzi-index/')) reads.push(request.url())
   })
-  // Another street with a number, then a street name alone.
-  await input.fill('piazza san giovanni 3')
-  await expect(page.getByTestId('address-suggestion').first()).toHaveText('PIAZZA SAN GIOVANNI 3')
+  // Another number of the same street, then a street name alone.
+  await input.fill('via san giovanni 12')
+  await expect(page.getByTestId('address-suggestion').first()).toHaveText('VIA SAN GIOVANNI 12')
   await input.fill('via della liberta')
   await expect(page.getByTestId('address-suggestion').first()).toHaveText("VIA DELLA LIBERTA'")
   expect(reads).toEqual([])
+  // Another street with a number: the pages of its access points, nothing else.
+  await input.fill('piazza san giovanni 3')
+  await expect(page.getByTestId('address-suggestion').first()).toHaveText('PIAZZA SAN GIOVANNI 3')
+  expect(reads.length).toBeGreaterThan(0)
+  expect(reads.filter((url) => !url.endsWith('/civici.parquet'))).toEqual([])
 })
 
-test('keeps the answer to the last key when typing fast over a slow network', async ({
-  page,
-}) => {
+test('keeps the answer to the last key when typing fast over a slow network', async ({ page }) => {
   const index = '**/e2e-data/{gazetteer,indirizzi-index}/**'
   const isIndex = (request: Request) =>
     /\/e2e-data\/(gazetteer|indirizzi-index)\//.test(request.url())

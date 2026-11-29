@@ -1,7 +1,7 @@
 // A fetch that serves a directory as if it were a static file server with
 // range requests, so the reader can be tested without a network.
 
-import { readFile } from 'node:fs/promises'
+import { open, readFile, stat } from 'node:fs/promises'
 import { resolve, sep } from 'node:path'
 
 export interface RequestRecord {
@@ -91,10 +91,12 @@ export function fileFetch(root: string): FileFetch {
       record.status = status
       return new Response(null, { status })
     }
-    let body: Uint8Array
+    let size: number
     try {
       if (!path.startsWith(base + sep)) throw new Error('outside the root')
-      body = new Uint8Array(await readFile(path))
+      const facts = await stat(path)
+      if (!facts.isFile()) throw new Error('not a file')
+      size = facts.size
     } catch {
       record.status = 404
       return new Response('Not found', { status: 404 })
@@ -102,13 +104,14 @@ export function fileFetch(root: string): FileFetch {
     checkAbort()
 
     const override = sizes.get(relative)
-    let total = body.length
+    let total = size
     if (override && override.times > 0) {
       override.times--
       total = override.total
     }
 
     if (range === null || serve.ignoreRange) {
+      const body = new Uint8Array(await readFile(path))
       record.status = 200
       record.bytes = body.length
       return new Response(body, { status: 200, headers: { 'Content-Length': String(body.length) } })
@@ -117,20 +120,22 @@ export function fileFetch(root: string): FileFetch {
     let start: number
     let end: number // inclusive
     if (match && match[1] === '' && match[2] !== '') {
-      start = Math.max(0, body.length - Number(match[2]))
-      end = body.length - 1
+      start = Math.max(0, size - Number(match[2]))
+      end = size - 1
     } else if (match && match[1] !== '') {
       start = Number(match[1])
-      end = match[2] === '' ? body.length - 1 : Math.min(Number(match[2]), body.length - 1)
+      end = match[2] === '' ? size - 1 : Math.min(Number(match[2]), size - 1)
     } else {
       start = Number.NaN
       end = Number.NaN
     }
-    if (!(start <= end) || start >= body.length) {
+    if (!(start <= end) || start >= size) {
       record.status = 416
       return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${total}` } })
     }
-    const slice = body.slice(start, end + 1)
+    // Only the bytes asked are read, so a file of hundreds of MB can be served.
+    const slice = await readRange(path, start, end + 1)
+    checkAbort()
     record.status = 206
     record.bytes = slice.length
     return new Response(slice, {
@@ -153,4 +158,24 @@ export function fileFetch(root: string): FileFetch {
   serve.ignoreRange = false
   serve.delay = 0
   return serve
+}
+
+async function readRange(
+  path: string,
+  start: number,
+  end: number,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const file = await open(path, 'r')
+  try {
+    const bytes = new Uint8Array(end - start)
+    let read = 0
+    while (read < bytes.length) {
+      const { bytesRead } = await file.read(bytes, read, bytes.length - read, start + read)
+      if (bytesRead === 0) break
+      read += bytesRead
+    }
+    return bytes.subarray(0, read)
+  } finally {
+    await file.close()
+  }
 }

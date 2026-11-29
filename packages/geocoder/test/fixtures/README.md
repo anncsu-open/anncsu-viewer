@@ -11,7 +11,7 @@ uv run scripts/check_geocoding_index.py packages/geocoder/test/fixtures/vacone
 uv run scripts/check_geocoding_index.py packages/geocoder/test/fixtures/edge-cases
 ```
 
-The build is deterministic: the same inputs give the same bytes and checksums. The script deletes only the collection folders it writes (`data/gazetteer`, `data/indirizzi-index`, `vacone/indirizzi-index` and `edge-cases/indirizzi-index`) before building them again.
+The script reads only those two files, not the H3 tiles. The build is deterministic: the same inputs give the same bytes and checksums. The script deletes only the collection folders it writes (`data/gazetteer`, `data/indirizzi-index`, `vacone/indirizzi-index` and `edge-cases/indirizzi-index`) before building them again.
 
 ## Layout
 
@@ -23,9 +23,9 @@ The same as `data/` in the repository:
 | `gazetteer/2026-11-02/comuni.parquet` | 11 rows, 3 row groups of 4 rows |
 | `indirizzi-index/collection.json`, `indirizzi-index/index.json` | the address collection and its file facts |
 | `indirizzi-index/2026-11-02/vie.parquet` | 430 streets, 7 row groups of 64 rows |
-| `indirizzi-index/2026-11-02/civici.parquet` | 10,848 access points, 43 row groups of 256 rows |
+| `indirizzi-index/2026-11-02/civici.parquet` | 10,848 access points, 43 row groups of 256 rows, pages of at most 32 rows, with the page index |
 
-The row groups are much smaller than in the published index (4096 and 32768 rows), so that a comune or a long street spans several of them, as at national scale. The gazetteer's groups have 4 rows, so that its 11 rows make 3 groups and the prefix "sant" spans two of them ("sant ambrogio di torino" ends group 1, "sant'ambrogio di torino" starts group 2). The collections are minimal: the roles, hrefs, `file:*`, `table:row_count` and the `gazetteer:*` or `address_index:*` fields the reader uses.
+The row groups are much smaller than in the published index (4096 and 32768 rows), so that a comune or a long street spans several of them, as at national scale. The pages of `civici.parquet` hold at most 32 rows (2048 in the published index), so that a street of a few dozen access points spans several pages of a row group. The gazetteer's groups have 4 rows, so that its 11 rows make 3 groups and the prefix "sant" spans two of them ("sant ambrogio di torino" ends group 1, "sant'ambrogio di torino" starts group 2). The collections are minimal: the roles, hrefs, `file:*`, `table:row_count` and the `gazetteer:*` or `address_index:*` fields the reader uses.
 
 `vacone/` has the same address layout, with no gazetteer:
 

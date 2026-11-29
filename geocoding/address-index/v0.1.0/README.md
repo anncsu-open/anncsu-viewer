@@ -114,6 +114,17 @@ last. A client finds one street's access points by binary search on the
 statistics of the first two columns. A row group that spans two streets is read
 whole, which is correct.
 
+A writer should also give this file small data pages and a page index, though
+the extension does not require either. With pages of about 16 KB and at most
+2,048 rows, and the column index and offset index written for every column
+chunk, a client can read the pages of one street instead of whole row groups:
+about 66 KB in 16 requests for a street of a small comune, against about 700 KB
+for its row group. The dictionary of a column read this way is fetched whole
+with each read, so it helps to leave it off the large columns (`id`, `lon` and
+`lat` in the ANNCSU build). A file without these still reads correctly, with
+the row-group reads described above, only slower. The measurements are in
+[`docs/geocoding-index-measurements.md`](../../../docs/geocoding-index-measurements.md).
+
 ## Normalization `anncsu-odonimo/1`
 
 ```
