@@ -63,6 +63,23 @@
         "rows": 1221302
       },
       "archived": "2026-11-24T16:00:05Z"
+    },
+    {
+      "date": "2026-12-01",
+      "origin": "original",
+      "note": "Scarico dal portale ANNCSU.",
+      "zip": {
+        "name": "stradarioItalia_20261201.zip",
+        "size": 13929207,
+        "sha256": "be6b4f2e882d43995ccd541813f47311c8ea152a71a7e9eba54af6737bfc38ba"
+      },
+      "parquet": {
+        "name": "STRAD_ITA_20261201.parquet",
+        "size": 11477672,
+        "sha256": "7f1c413270267fd965fb550f3e51770ab838b87147ae5eddbeba7f2444dc624d",
+        "rows": 1221399
+      },
+      "archived": "2026-12-07T18:53:08Z"
     }
   ]
 }
