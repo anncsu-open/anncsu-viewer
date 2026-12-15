@@ -30,6 +30,7 @@ with the last commit date of the existing GeoParquet file.
 
 import io
 import json
+import multiprocessing
 import os
 import re
 import shutil
@@ -68,6 +69,10 @@ MARKER_FILE = OUTPUT_DIR / ".last_remote_date"
 RELEASES_DIR = OUTPUT_DIR / "rilasci"
 RELEASES_FILE = RELEASES_DIR / "releases.json"
 H3_RESOLUTION = 5
+# DuckDB's memory limit for the H3 partition. It covers DuckDB only: the
+# whole process still peaked near 10.5 GB on the national file, against
+# 14.4 GB with the Table API, which leaves room on a 16 GB runner.
+H3_MEMORY_LIMIT = "4GB"
 TAIL_SIZE = 65536
 DOWNLOAD_TIMEOUT = 600
 MAX_RETRIES = 3
@@ -688,20 +693,47 @@ def _validate_tile_row_count(parquet_path: Path, tiles_dir: Path) -> None:
     print(f"Tile row count check OK: {parquet_count:,} rows in parquet and tiles")
 
 
+def _run_isolated(target, *args) -> None:
+    """Run ``target(*args)`` in a fresh process and raise if it fails."""
+    process = multiprocessing.get_context("spawn").Process(target=target, args=args)
+    process.start()
+    process.join()
+    if process.exitcode != 0:
+        raise RuntimeError(
+            f"{getattr(target, '__name__', target)} failed with exit code {process.exitcode}"
+        )
+
+
+def _partition_by_h3_file(parquet_path: str, tiles_dir: str) -> None:
+    """Partition the file by H3 cell, streaming through DuckDB.
+
+    geoparquet-io's Table API (gpio.read(...).add_h3(...).partition_by_h3)
+    holds the table in memory twice and peaked at 14.4 GB on the national
+    file, which killed the 16 GB runner. The file-based function writes the
+    same tiles: same names, columns, geo metadata and rows.
+    """
+    from geoparquet_io.core.partition import by_h3
+
+    # hive=True is required: the frontend fetches
+    # tiles/h3_cell=<cell>/<cell>.parquet (see SearchBar.vue), and Hive
+    # output keeps the h3_cell column, matching the existing tiles.
+    by_h3.partition_by_h3(
+        parquet_path,
+        tiles_dir,
+        resolution=H3_RESOLUTION,
+        hive=True,
+        memory_limit=H3_MEMORY_LIMIT,
+        skip_analysis=True,
+    )
+
+
 def partition_h3_tiles(parquet_path: Path) -> Path:
     """Partition GeoParquet into H3 tiles for nazionale search."""
-    import geoparquet_io as gpio
-
     print(f"Partitioning into H3 tiles (resolution {H3_RESOLUTION}) ...")
     _clean_tiles_dir(TILES_DIR)
-    # hive=True is required: the frontend fetches
-    # tiles/h3_cell=<cell>/<cell>.parquet (see SearchBar.vue). geoparquet-io
-    # 1.4.0 changed the Python API default from True to False to match the
-    # CLI, which would silently flatten the layout to tiles/<cell>.parquet.
-    # Hive output also keeps the h3_cell column, matching the existing tiles.
-    gpio.read(str(parquet_path)).add_h3(resolution=H3_RESOLUTION).partition_by_h3(
-        str(TILES_DIR), resolution=H3_RESOLUTION, hive=True
-    )
+    # In a child process, so it starts with a clean heap instead of inheriting
+    # what the earlier steps left allocated.
+    _run_isolated(_partition_by_h3_file, str(parquet_path), str(TILES_DIR))
 
     tile_count = len(list(TILES_DIR.glob("**/*.parquet")))
     print(f"Created {tile_count} H3 tiles in {TILES_DIR}")

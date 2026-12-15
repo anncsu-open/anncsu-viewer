@@ -23,6 +23,7 @@ Usage:
 """
 
 import shutil
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -512,8 +513,7 @@ class TestCsvToParquet:
             csv_path,
             [
                 "001001;010001;1;001001;VIA A;;;;1;001001;1;;;;0;7,684;45,066;200;1",
-                "001001;010001;2;001001;VIA\nB;;;;1;001001;2;;;;0;7,684;45,066;"
-                "100;1",
+                "001001;010001;2;001001;VIA\nB;;;;1;001001;2;;;;0;7,684;45,066;100;1",
                 "001001;010001;3;001001;VIA C;;;;1;001001;3;;;;0;7,684;45,066;50;1",
             ],
         )
@@ -1005,6 +1005,41 @@ class TestPartitionH3Tiles:
         ):
             assert expected in cols
 
+    def test_partitions_from_the_file_with_a_memory_limit(self, tmp_path, monkeypatch):
+        """The Table API holds the whole table in memory twice (14.4 GB peak on
+        the national file), which killed the 16 GB runner in December 2026.
+        The file-based partition streams through DuckDB with a memory limit."""
+        from geoparquet_io.core.partition import by_h3
+
+        calls = []
+        monkeypatch.setattr(
+            by_h3,
+            "partition_by_h3",
+            lambda *args, **kwargs: calls.append((args, kwargs)),
+        )
+        monkeypatch.setattr(
+            update_data, "_run_isolated", lambda target, *args: target(*args)
+        )
+        monkeypatch.setattr(update_data, "_validate_tile_row_count", lambda *args: None)
+        tiles_dir = tmp_path / "tiles"
+        monkeypatch.setattr(update_data, "TILES_DIR", tiles_dir)
+        parquet_path = tmp_path / "in.parquet"
+
+        partition_h3_tiles(parquet_path)
+
+        assert len(calls) == 1
+        args, kwargs = calls[0]
+        assert args == (str(parquet_path), str(tiles_dir))
+        assert kwargs["resolution"] == update_data.H3_RESOLUTION
+        assert kwargs["hive"] is True
+        assert kwargs["memory_limit"] == update_data.H3_MEMORY_LIMIT
+
+    def test_a_failing_child_process_stops_the_run(self):
+        """The partition runs in a child process so it starts with a clean
+        heap; a child killed or failing must not pass silently."""
+        with pytest.raises(RuntimeError, match="exit code 3"):
+            update_data._run_isolated(sys.exit, 3)
+
 
 class TestConvertToPmtiles:
     """Tests for convert_to_pmtiles() using geoparquet-io's built-in PMTiles.
@@ -1323,7 +1358,5 @@ if __name__ == "__main__":
     # respx and anyio register as pytest plugins and are already imported
     # when this module runs as a script, so pytest cannot rewrite them.
     raise SystemExit(
-        pytest.main(
-            [__file__, "-v", "-W", "ignore::pytest.PytestAssertRewriteWarning"]
-        )
+        pytest.main([__file__, "-v", "-W", "ignore::pytest.PytestAssertRewriteWarning"])
     )
