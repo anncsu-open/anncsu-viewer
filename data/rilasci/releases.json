@@ -237,6 +237,23 @@
         "rows": 27413752
       },
       "archived": "2026-11-09T15:45:05Z"
+    },
+    {
+      "date": "2026-12-01",
+      "origin": "original",
+      "note": "Scarico dal portale ANNCSU.",
+      "zip": {
+        "name": "indirizzarioItalia_20261201.zip",
+        "size": 336696235,
+        "sha256": "31fa1fb59e0942b99377b140c573f2c0424e4a47a80d50984656b624302d9f54"
+      },
+      "parquet": {
+        "name": "INDIR_ITA_20261201.parquet",
+        "size": 259757055,
+        "sha256": "a95b8d69c47dafcc2f0b7c6b5a5d21c60af96d6f8ab179ae8aefdaaf0d4d8673",
+        "rows": 27427853
+      },
+      "archived": "2026-12-15T22:15:24Z"
     }
   ]
 }

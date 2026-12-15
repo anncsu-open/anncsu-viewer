@@ -1,14 +1,14 @@
 {
-  "release": "2026-11-02",
+  "release": "2026-12-01",
   "files": {
     "comuni": {
-      "href": "./2026-11-02/comuni.parquet",
-      "size": 350378,
-      "checksum": "12206d90a056d57b1e69853c53b9c39ebdf3a3a586832516ffa30cb865f20bd9a8a2",
-      "rows": 5821,
+      "href": "./2026-12-01/comuni.parquet",
+      "size": 350441,
+      "checksum": "12200080d01f2c3adb32b6cae2b3796316022a9dcd239aabebba8c15af7d7eaf5780",
+      "rows": 5832,
       "row_groups": 2,
       "row_group_rows": 4096,
-      "footer_metadata_bytes": 5277
+      "footer_metadata_bytes": 5272
     }
   }
 }
