@@ -11,7 +11,7 @@
   ],
   "id": "gazetteer",
   "title": "Gazetteer dei comuni ANNCSU",
-  "description": "I comuni che hanno almeno un indirizzo in ANNCSU, in un file Parquet nel formato indice dell'estensione STAC [gazetteer](https://github.com/cholmes/stac-gazetteer/blob/main/gazetteer/v1.0.0/README.md). Ogni comune ha il nome, la provincia, il codice Istat come `feature_id` e il riquadro dei suoi accessi. I nomi in altra lingua e le grafie con uno spazio al posto dell'apostrofo sono righe in più. Le righe sono ordinate per `name_norm`, quindi un client trova un comune per nome con poche richieste HTTP range, senza un server; [`@cngeo/geocoder-core`](https://github.com/cholmes/cng-map-widgets/tree/main/packages/geocoder-core) legge questa collection così com'è.\n\nIl `feature_id` è la chiave con cui la collection `indirizzi-index` cerca le strade del comune. I dati sono quelli del rilascio ANNCSU del 2 novembre 2026.",
+  "description": "I comuni che hanno almeno un indirizzo in ANNCSU, in un file Parquet nel formato indice dell'estensione STAC [gazetteer](https://github.com/cholmes/stac-gazetteer/blob/main/gazetteer/v1.0.0/README.md). Ogni comune ha il nome, la provincia, il codice Istat come `feature_id` e il riquadro dei suoi accessi. I nomi in altra lingua e le grafie con uno spazio al posto dell'apostrofo sono righe in più. Le righe sono ordinate per `name_norm`, quindi un client trova un comune per nome con poche richieste HTTP range, senza un server; [`@cngeo/geocoder-core`](https://github.com/cholmes/cng-map-widgets/tree/main/packages/geocoder-core) legge questa collection così com'è.\n\nIl `feature_id` è la chiave con cui la collection `indirizzi-index` cerca le strade del comune. I dati sono quelli del rilascio ANNCSU del 1 dicembre 2026.",
   "license": "CC-BY-4.0",
   "keywords": [
     "indirizzi",
@@ -68,7 +68,7 @@
     "temporal": {
       "interval": [
         [
-          "2026-11-02T00:00:00Z",
+          "2026-12-01T00:00:00Z",
           null
         ]
       ]
@@ -86,8 +86,8 @@
       "alternate": "Inglese"
     }
   ],
-  "updated": "2026-11-02T00:00:00Z",
-  "version": "2026-11-02",
+  "updated": "2026-12-01T00:00:00Z",
+  "version": "2026-12-01",
   "gazetteer:levels": [
     3
   ],
@@ -95,7 +95,7 @@
   "gazetteer:sort": "name_norm",
   "assets": {
     "index": {
-      "href": "./2026-11-02/comuni.parquet",
+      "href": "./2026-12-01/comuni.parquet",
       "type": "application/vnd.apache.parquet",
       "title": "Indice dei nomi dei comuni",
       "description": "Una riga per comune e una per ogni nome alternativo, ordinate per `name_norm` confrontato byte per byte, con statistiche min/max esatte e l'ordinamento dichiarato nel footer.",
@@ -103,9 +103,9 @@
         "data",
         "gazetteer-index"
       ],
-      "file:size": 350378,
-      "file:checksum": "12206d90a056d57b1e69853c53b9c39ebdf3a3a586832516ffa30cb865f20bd9a8a2",
-      "table:row_count": 5821,
+      "file:size": 350441,
+      "file:checksum": "12200080d01f2c3adb32b6cae2b3796316022a9dcd239aabebba8c15af7d7eaf5780",
+      "table:row_count": 5832,
       "table:columns": [
         {
           "name": "name",
@@ -175,7 +175,7 @@
       ],
       "gazetteer:row_groups": 2,
       "gazetteer:row_group_rows": 4096,
-      "gazetteer:footer_metadata_bytes": 5277
+      "gazetteer:footer_metadata_bytes": 5272
     }
   },
   "links": [
@@ -191,7 +191,7 @@
     },
     {
       "rel": "derived_from",
-      "href": "../rilasci/2026-11-02/2026-11-02.json",
+      "href": "../rilasci/2026-12-01/2026-12-01.json",
       "type": "application/geo+json"
     },
     {

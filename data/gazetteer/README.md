@@ -2,13 +2,13 @@
 
 I comuni che hanno almeno un indirizzo in ANNCSU, in un file Parquet nel formato indice dell'estensione STAC [gazetteer](https://github.com/cholmes/stac-gazetteer/blob/main/gazetteer/v1.0.0/README.md). Ogni comune ha il nome, la provincia, il codice Istat come `feature_id` e il riquadro dei suoi accessi. I nomi in altra lingua e le grafie con uno spazio al posto dell'apostrofo sono righe in più. Le righe sono ordinate per `name_norm`, quindi un client trova un comune per nome con poche richieste HTTP range, senza un server; [`@cngeo/geocoder-core`](https://github.com/cholmes/cng-map-widgets/tree/main/packages/geocoder-core) legge questa collection così com'è.
 
-Il `feature_id` è la chiave con cui la collection `indirizzi-index` cerca le strade del comune. I dati sono quelli del rilascio ANNCSU del 2 novembre 2026.
+Il `feature_id` è la chiave con cui la collection `indirizzi-index` cerca le strade del comune. I dati sono quelli del rilascio ANNCSU del 1 dicembre 2026.
 
 ## File
 
 | File | Righe | Gruppi di righe | Dimensione |
 |---|---|---|---|
-| [`comuni.parquet`](./2026-11-02/comuni.parquet) | 5.821 | 2 da 4.096 righe | 0,4 MB |
+| [`comuni.parquet`](./2026-12-01/comuni.parquet) | 5.832 | 2 da 4.096 righe | 0,4 MB |
 
 Il file non ha una colonna di geometria. La posizione di un comune è il
 riquadro `bbox`, calcolato sui suoi accessi: è più stretto del territorio
@@ -34,7 +34,7 @@ Con DuckDB, i due comuni che si chiamano Castro, distinti dalla provincia:
 ```sql
 INSTALL httpfs; LOAD httpfs;
 SELECT name, parent_name, feature_id, bbox
-FROM read_parquet('https://pub-1e760dc850cb4a5aa5f8afb77713f8cd.r2.dev/gazetteer/2026-11-02/comuni.parquet')
+FROM read_parquet('https://pub-1e760dc850cb4a5aa5f8afb77713f8cd.r2.dev/gazetteer/2026-12-01/comuni.parquet')
 WHERE name_norm = 'castro';
 ```
 

@@ -12,6 +12,7 @@ I rilasci di cui non sopravvive lo stradario originale non sono pubblicati. La p
 
 | Rilascio | Origine | Strade | ZIP | Parquet |
 |---|---|---|---|---|
+| [2026-12-01](./2026-12-01/2026-12-01.json) | originale | 1.221.399 | [13,9 MB](https://pub-1e760dc850cb4a5aa5f8afb77713f8cd.r2.dev/stradario/2026-12-01/stradarioItalia_20261201.zip) | [11,5 MB](https://pub-1e760dc850cb4a5aa5f8afb77713f8cd.r2.dev/stradario/2026-12-01/STRAD_ITA_20261201.parquet) |
 | [2026-11-02](./2026-11-02/2026-11-02.json) | originale | 1.221.302 | [13,9 MB](https://pub-1e760dc850cb4a5aa5f8afb77713f8cd.r2.dev/stradario/2026-11-02/stradarioItalia_20261102.zip) | [11,5 MB](https://pub-1e760dc850cb4a5aa5f8afb77713f8cd.r2.dev/stradario/2026-11-02/STRAD_ITA_20261102.parquet) |
 | [2026-01-14](./2026-01-14/2026-01-14.json) | originale | 1.217.062 | [13,8 MB](https://pub-1e760dc850cb4a5aa5f8afb77713f8cd.r2.dev/stradario/2026-01-14/stradarioItalia_20260114.zip) | [11,4 MB](https://pub-1e760dc850cb4a5aa5f8afb77713f8cd.r2.dev/stradario/2026-01-14/STRAD_ITA_20260114.parquet) |
 | [2025-08-04](./2025-08-04/2025-08-04.json) | originale | 1.214.161 | [13,8 MB](https://pub-1e760dc850cb4a5aa5f8afb77713f8cd.r2.dev/stradario/2025-08-04/stradarioItalia_20250804.zip) | [11,3 MB](https://pub-1e760dc850cb4a5aa5f8afb77713f8cd.r2.dev/stradario/2025-08-04/STRAD_ITA_20250804.parquet) |

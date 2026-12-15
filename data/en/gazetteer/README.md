@@ -2,13 +2,13 @@
 
 The comuni that have at least one address in ANNCSU, in one Parquet file in the index format of the STAC [gazetteer](https://github.com/cholmes/stac-gazetteer/blob/main/gazetteer/v1.0.0/README.md) extension. Each comune has its name, its province, its Istat code as `feature_id` and the bounding box of its access points. Names in another language, and spellings with a space in place of the apostrophe, are extra rows. Rows are sorted by `name_norm`, so a client finds a comune by name with a few HTTP range requests and no server; [`@cngeo/geocoder-core`](https://github.com/cholmes/cng-map-widgets/tree/main/packages/geocoder-core) reads this collection as it is.
 
-The `feature_id` is the key the `indirizzi-index` collection uses to look up the streets of a comune. The data comes from the ANNCSU release of 2 November 2026.
+The `feature_id` is the key the `indirizzi-index` collection uses to look up the streets of a comune. The data comes from the ANNCSU release of 1 December 2026.
 
 ## Files
 
 | File | Rows | Row groups | Size |
 |---|---|---|---|
-| [`comuni.parquet`](../../gazetteer/2026-11-02/comuni.parquet) | 5,821 | 2 × 4,096 rows | 0.4 MB |
+| [`comuni.parquet`](../../gazetteer/2026-12-01/comuni.parquet) | 5,832 | 2 × 4,096 rows | 0.4 MB |
 
 The file has no geometry column. The position of a comune is its `bbox`,
 computed from its access points: it is narrower than the comune's territory,
@@ -35,7 +35,7 @@ With DuckDB, the two comuni named Castro, told apart by their province:
 ```sql
 INSTALL httpfs; LOAD httpfs;
 SELECT name, parent_name, feature_id, bbox
-FROM read_parquet('https://pub-1e760dc850cb4a5aa5f8afb77713f8cd.r2.dev/gazetteer/2026-11-02/comuni.parquet')
+FROM read_parquet('https://pub-1e760dc850cb4a5aa5f8afb77713f8cd.r2.dev/gazetteer/2026-12-01/comuni.parquet')
 WHERE name_norm = 'castro';
 ```
 

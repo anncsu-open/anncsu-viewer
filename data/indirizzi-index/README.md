@@ -2,14 +2,14 @@
 
 Le strade e gli accessi di ANNCSU in due file Parquet ordinati per comune. Un client legge le righe di un comune con richieste HTTP range, senza un server, e ci cerca prima la strada e poi il numero civico. Il formato è descritto da una [bozza di estensione STAC](https://github.com/anncsu-open/anncsu-viewer/blob/main/geocoding/address-index/v0.1.0/README.md) tenuta in questo repository.
 
-La colonna `codice_istat` contiene il `feature_id` della collection `gazetteer`: con il gazetteer si trova il comune, con questo indice l'indirizzo. Un'applicazione che lavora sempre in un solo comune può usare questo indice da solo, con il codice del comune. I dati sono quelli del rilascio ANNCSU del 2 novembre 2026.
+La colonna `codice_istat` contiene il `feature_id` della collection `gazetteer`: con il gazetteer si trova il comune, con questo indice l'indirizzo. Un'applicazione che lavora sempre in un solo comune può usare questo indice da solo, con il codice del comune. I dati sono quelli del rilascio ANNCSU del 1 dicembre 2026.
 
 ## File
 
 | File | Righe | Gruppi di righe | Dimensione |
 |---|---|---|---|
-| [`vie.parquet`](./2026-11-02/vie.parquet) | 786.969 | 193 da 4.096 righe | 42,7 MB |
-| [`civici.parquet`](./2026-11-02/civici.parquet) | 20.728.959 | 633 da 32.768 righe | 332,7 MB |
+| [`vie.parquet`](./2026-12-01/vie.parquet) | 787.683 | 193 da 4.096 righe | 42,8 MB |
+| [`civici.parquet`](./2026-12-01/civici.parquet) | 20.742.931 | 634 da 32.768 righe | 332,9 MB |
 
 I file non hanno una colonna di geometria. La posizione di una strada è il
 riquadro `bbox` dei suoi accessi, quella di un accesso è la coppia `lon`,
@@ -48,11 +48,11 @@ Giovanni, poi i civici di una di esse:
 ```sql
 INSTALL httpfs; LOAD httpfs;
 SELECT street_id, name, numbers, number_min, number_max
-FROM read_parquet('https://pub-1e760dc850cb4a5aa5f8afb77713f8cd.r2.dev/indirizzi-index/2026-11-02/vie.parquet')
+FROM read_parquet('https://pub-1e760dc850cb4a5aa5f8afb77713f8cd.r2.dev/indirizzi-index/2026-12-01/vie.parquet')
 WHERE codice_istat = '057072' AND name_norm LIKE '%san giovanni%';
 
 SELECT number, suffix, lon, lat
-FROM read_parquet('https://pub-1e760dc850cb4a5aa5f8afb77713f8cd.r2.dev/indirizzi-index/2026-11-02/civici.parquet')
+FROM read_parquet('https://pub-1e760dc850cb4a5aa5f8afb77713f8cd.r2.dev/indirizzi-index/2026-12-01/civici.parquet')
 WHERE codice_istat = '057072' AND street_id = 468312
 ORDER BY number;
 ```

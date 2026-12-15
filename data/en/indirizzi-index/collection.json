@@ -11,7 +11,7 @@
   ],
   "id": "indirizzi-index",
   "title": "ANNCSU address index",
-  "description": "The streets and access points of ANNCSU in two Parquet files sorted by comune. A client reads the rows of one comune with HTTP range requests and no server, and looks up first the street, then the house number. The format is described by a [draft STAC extension](https://github.com/anncsu-open/anncsu-viewer/blob/main/geocoding/address-index/v0.1.0/README.md) kept in this repository.\n\nThe `codice_istat` column holds the `feature_id` of the `gazetteer` collection: the gazetteer finds the comune, this index finds the address. An application that always works inside a single comune can use this index alone, with the comune's code. The data comes from the ANNCSU release of 2 November 2026.",
+  "description": "The streets and access points of ANNCSU in two Parquet files sorted by comune. A client reads the rows of one comune with HTTP range requests and no server, and looks up first the street, then the house number. The format is described by a [draft STAC extension](https://github.com/anncsu-open/anncsu-viewer/blob/main/geocoding/address-index/v0.1.0/README.md) kept in this repository.\n\nThe `codice_istat` column holds the `feature_id` of the `gazetteer` collection: the gazetteer finds the comune, this index finds the address. An application that always works inside a single comune can use this index alone, with the comune's code. The data comes from the ANNCSU release of 1 December 2026.",
   "license": "CC-BY-4.0",
   "keywords": [
     "addresses",
@@ -68,7 +68,7 @@
     "temporal": {
       "interval": [
         [
-          "2026-11-02T00:00:00Z",
+          "2026-12-01T00:00:00Z",
           null
         ]
       ]
@@ -86,13 +86,13 @@
       "alternate": "Italian"
     }
   ],
-  "updated": "2026-11-02T00:00:00Z",
-  "version": "2026-11-02",
+  "updated": "2026-12-01T00:00:00Z",
+  "version": "2026-12-01",
   "address_index:normalization": "anncsu-odonimo/1",
   "address_index:place_column": "codice_istat",
   "assets": {
     "streets": {
-      "href": "../../indirizzi-index/2026-11-02/vie.parquet",
+      "href": "../../indirizzi-index/2026-12-01/vie.parquet",
       "type": "application/vnd.apache.parquet",
       "title": "Streets",
       "description": "One row per street and one per name it has in another language, sorted by `codice_istat`, `name_norm` and `street_id`.",
@@ -100,9 +100,9 @@
         "data",
         "address-streets"
       ],
-      "file:size": 42730958,
-      "file:checksum": "1220b981fd822c452d68dd873aa06a1781e89bde16d782ea451795bd6766bfcb9b3f",
-      "table:row_count": 786969,
+      "file:size": 42774508,
+      "file:checksum": "1220460e300098d2c1cb7e0b21ead4160a40d075481d9df196043a1cf126b44f8e58",
+      "table:row_count": 787683,
       "table:columns": [
         {
           "name": "codice_istat",
@@ -167,10 +167,10 @@
       ],
       "address_index:row_groups": 193,
       "address_index:row_group_rows": 4096,
-      "address_index:footer_metadata_bytes": 332699
+      "address_index:footer_metadata_bytes": 332624
     },
     "access-points": {
-      "href": "../../indirizzi-index/2026-11-02/civici.parquet",
+      "href": "../../indirizzi-index/2026-12-01/civici.parquet",
       "type": "application/vnd.apache.parquet",
       "title": "Access points",
       "description": "One row per access point of the source, sorted by `codice_istat`, `street_id`, `number`, `suffix`, `specificita` and `id`, nulls last.",
@@ -178,9 +178,9 @@
         "data",
         "address-points"
       ],
-      "file:size": 332682279,
-      "file:checksum": "1220c1da07e75f7ddba8be161861b0899e5b84935dac9812e75e5f63b4741f0af87b",
-      "table:row_count": 20728959,
+      "file:size": 332867472,
+      "file:checksum": "1220d69b171720b9a891b67079371634795ba82cdf88311d4cfa97bf2009bb7a4d8e",
+      "table:row_count": 20742931,
       "table:columns": [
         {
           "name": "codice_istat",
@@ -241,9 +241,9 @@
         "specificita",
         "id"
       ],
-      "address_index:row_groups": 633,
+      "address_index:row_groups": 634,
       "address_index:row_group_rows": 32768,
-      "address_index:footer_metadata_bytes": 761563
+      "address_index:footer_metadata_bytes": 762774
     }
   },
   "links": [
@@ -259,7 +259,7 @@
     },
     {
       "rel": "derived_from",
-      "href": "../rilasci/2026-11-02/2026-11-02.json",
+      "href": "../rilasci/2026-12-01/2026-12-01.json",
       "type": "application/geo+json"
     },
     {

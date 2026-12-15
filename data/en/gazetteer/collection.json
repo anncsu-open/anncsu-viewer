@@ -11,7 +11,7 @@
   ],
   "id": "gazetteer",
   "title": "ANNCSU comuni gazetteer",
-  "description": "The comuni that have at least one address in ANNCSU, in one Parquet file in the index format of the STAC [gazetteer](https://github.com/cholmes/stac-gazetteer/blob/main/gazetteer/v1.0.0/README.md) extension. Each comune has its name, its province, its Istat code as `feature_id` and the bounding box of its access points. Names in another language, and spellings with a space in place of the apostrophe, are extra rows. Rows are sorted by `name_norm`, so a client finds a comune by name with a few HTTP range requests and no server; [`@cngeo/geocoder-core`](https://github.com/cholmes/cng-map-widgets/tree/main/packages/geocoder-core) reads this collection as it is.\n\nThe `feature_id` is the key the `indirizzi-index` collection uses to look up the streets of a comune. The data comes from the ANNCSU release of 2 November 2026.",
+  "description": "The comuni that have at least one address in ANNCSU, in one Parquet file in the index format of the STAC [gazetteer](https://github.com/cholmes/stac-gazetteer/blob/main/gazetteer/v1.0.0/README.md) extension. Each comune has its name, its province, its Istat code as `feature_id` and the bounding box of its access points. Names in another language, and spellings with a space in place of the apostrophe, are extra rows. Rows are sorted by `name_norm`, so a client finds a comune by name with a few HTTP range requests and no server; [`@cngeo/geocoder-core`](https://github.com/cholmes/cng-map-widgets/tree/main/packages/geocoder-core) reads this collection as it is.\n\nThe `feature_id` is the key the `indirizzi-index` collection uses to look up the streets of a comune. The data comes from the ANNCSU release of 1 December 2026.",
   "license": "CC-BY-4.0",
   "keywords": [
     "addresses",
@@ -68,7 +68,7 @@
     "temporal": {
       "interval": [
         [
-          "2026-11-02T00:00:00Z",
+          "2026-12-01T00:00:00Z",
           null
         ]
       ]
@@ -86,8 +86,8 @@
       "alternate": "Italian"
     }
   ],
-  "updated": "2026-11-02T00:00:00Z",
-  "version": "2026-11-02",
+  "updated": "2026-12-01T00:00:00Z",
+  "version": "2026-12-01",
   "gazetteer:levels": [
     3
   ],
@@ -95,7 +95,7 @@
   "gazetteer:sort": "name_norm",
   "assets": {
     "index": {
-      "href": "../../gazetteer/2026-11-02/comuni.parquet",
+      "href": "../../gazetteer/2026-12-01/comuni.parquet",
       "type": "application/vnd.apache.parquet",
       "title": "Index of comuni names",
       "description": "One row per comune and one per alternate name, sorted by `name_norm` compared byte by byte, with exact min/max statistics and the sort declared in the footer.",
@@ -103,9 +103,9 @@
         "data",
         "gazetteer-index"
       ],
-      "file:size": 350378,
-      "file:checksum": "12206d90a056d57b1e69853c53b9c39ebdf3a3a586832516ffa30cb865f20bd9a8a2",
-      "table:row_count": 5821,
+      "file:size": 350441,
+      "file:checksum": "12200080d01f2c3adb32b6cae2b3796316022a9dcd239aabebba8c15af7d7eaf5780",
+      "table:row_count": 5832,
       "table:columns": [
         {
           "name": "name",
@@ -175,7 +175,7 @@
       ],
       "gazetteer:row_groups": 2,
       "gazetteer:row_group_rows": 4096,
-      "gazetteer:footer_metadata_bytes": 5277
+      "gazetteer:footer_metadata_bytes": 5272
     }
   },
   "links": [
@@ -191,7 +191,7 @@
     },
     {
       "rel": "derived_from",
-      "href": "../rilasci/2026-11-02/2026-11-02.json",
+      "href": "../rilasci/2026-12-01/2026-12-01.json",
       "type": "application/geo+json"
     },
     {

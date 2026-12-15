@@ -13,7 +13,7 @@
   ],
   "id": "indirizzi-h3",
   "title": "Indirizzi ANNCSU, partizionati per cella H3",
-  "description": "Gli stessi indirizzi della collection indirizzi, ripartiti in 1.340 file secondo la cella H3 di risoluzione 5 che li contiene, con struttura Hive tiles/h3_cell=<cella>/<cella>.parquet. Ogni file pesa meno di un megabyte, quindi un client può leggere un comune senza scaricare il file nazionale. Il glob di accesso massivo è s3://anncsu-data/tiles/h3_cell=*/*.parquet, sull'API S3 di Cloudflare R2, dove elencare i file richiede credenziali. Ogni file è leggibile via HTTPS senza credenziali, e per sapere quali celle servono si usa l'indice comuni-h3.json, registrato come asset di metadati. Su 20.728.959 accessi, 48.527 (0,23%) cadono oltre 110 metri fuori dal confine del comune a cui sono attribuiti secondo i confini Istat, e 0 non hanno un confine di riferimento. Questa collection contiene i 20.728.959 accessi georeferenziati sui 27.413.752 del rilascio del 2 novembre 2026: gli accessi privi di coordinate sono nella collection `rilasci`.",
+  "description": "Gli stessi indirizzi della collection indirizzi, ripartiti in 1.342 file secondo la cella H3 di risoluzione 5 che li contiene, con struttura Hive tiles/h3_cell=<cella>/<cella>.parquet. Ogni file pesa meno di un megabyte, quindi un client può leggere un comune senza scaricare il file nazionale. Il glob di accesso massivo è s3://anncsu-data/tiles/h3_cell=*/*.parquet, sull'API S3 di Cloudflare R2, dove elencare i file richiede credenziali. Ogni file è leggibile via HTTPS senza credenziali, e per sapere quali celle servono si usa l'indice comuni-h3.json, registrato come asset di metadati. Su 20.742.931 accessi, 48.269 (0,23%) cadono oltre 110 metri fuori dal confine del comune a cui sono attribuiti secondo i confini Istat, e 0 non hanno un confine di riferimento. Questa collection contiene i 20.742.931 accessi georeferenziati sui 27.427.853 del rilascio del 1 dicembre 2026: gli accessi privi di coordinate sono nella collection `rilasci`.",
   "license": "CC-BY-4.0",
   "keywords": [
     "indirizzi",
@@ -69,7 +69,7 @@
     "temporal": {
       "interval": [
         [
-          "2026-11-02T00:00:00Z",
+          "2026-12-01T00:00:00Z",
           null
         ]
       ]
@@ -87,8 +87,8 @@
       "alternate": "Inglese"
     }
   ],
-  "updated": "2026-11-09T16:12:58Z",
-  "version": "2026-11-02",
+  "updated": "2026-12-15T22:37:14Z",
+  "version": "2026-12-01",
   "table:columns": [
     {
       "name": "CODICE_COMUNE",
@@ -211,7 +211,7 @@
       "description": "Identificativo esadecimale della cella H3 di risoluzione 5 che contiene l'indirizzo. Presente solo nei file partizionati, dove coincide con il nome della directory e del file."
     }
   ],
-  "table:row_count": 20728959,
+  "table:row_count": 20742931,
   "table:primary_geometry": "geometry",
   "partition:scheme": "hive",
   "partition:strategy": "h3",
@@ -222,7 +222,7 @@
       "description": "Cella H3 di risoluzione 5 che contiene l'indirizzo."
     }
   ],
-  "partition:file_count": 1340,
+  "partition:file_count": 1342,
   "partition:glob": "s3://anncsu-data/tiles/h3_cell=*/*.parquet",
   "assets": {
     "cell-index": {
@@ -233,8 +233,8 @@
       "roles": [
         "metadata"
       ],
-      "file:size": 605513,
-      "file:checksum": "1220314d49ffe43a16af9808dc954fd5d99f2b3f906ef4977e7778ad970bda4d0ab5"
+      "file:size": 605896,
+      "file:checksum": "1220cd6165ca561efcf0cd09077bff6ac122355b0caa577c2fe9161797b2b4229e7f"
     },
     "style-indirizzi-h3": {
       "href": "./styles/indirizzi-h3.json",
@@ -256,8 +256,8 @@
       "roles": [
         "thumbnail"
       ],
-      "file:size": 330901,
-      "file:checksum": "1220c041dec1bdf284ae2c564ccbaac996ffa67d106dd9f885266bcb3509a81ab833"
+      "file:size": 331203,
+      "file:checksum": "12206cbaa6f8e4260830dd3a48d1c77d6a6f455de41b7beb6f3c16a144b5a9a3d2b5"
     }
   },
   "links": [
@@ -282,7 +282,7 @@
     },
     {
       "rel": "derived_from",
-      "href": "../rilasci/2026-11-02/2026-11-02.json",
+      "href": "../rilasci/2026-12-01/2026-12-01.json",
       "type": "application/geo+json"
     },
     {

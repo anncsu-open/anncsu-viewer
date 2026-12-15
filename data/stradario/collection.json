@@ -85,7 +85,7 @@
       "alternate": "Inglese"
     }
   ],
-  "updated": "2026-11-24T16:00:05Z",
+  "updated": "2026-12-07T18:53:08Z",
   "table:columns": [
     {
       "name": "CODICE_COMUNE",
@@ -170,8 +170,14 @@
       "title": "Stradario del 2 novembre 2026"
     },
     {
+      "rel": "item",
+      "href": "./2026-12-01/2026-12-01.json",
+      "type": "application/geo+json",
+      "title": "Stradario del 1 dicembre 2026"
+    },
+    {
       "rel": "latest-version",
-      "href": "./2026-11-02/2026-11-02.json",
+      "href": "./2026-12-01/2026-12-01.json",
       "type": "application/geo+json"
     },
     {

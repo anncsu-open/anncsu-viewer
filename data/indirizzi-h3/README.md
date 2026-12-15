@@ -1,15 +1,15 @@
 # Indirizzi ANNCSU, partizionati per cella H3
 
-Gli stessi indirizzi della collection indirizzi, ripartiti in 1.340 file secondo la cella H3 di risoluzione 5 che li contiene, con struttura Hive tiles/h3_cell=<cella>/<cella>.parquet. Ogni file pesa meno di un megabyte, quindi un client può leggere un comune senza scaricare il file nazionale. Il glob di accesso massivo è s3://anncsu-data/tiles/h3_cell=*/*.parquet, sull'API S3 di Cloudflare R2, dove elencare i file richiede credenziali. Ogni file è leggibile via HTTPS senza credenziali, e per sapere quali celle servono si usa l'indice comuni-h3.json, registrato come asset di metadati. Su 20.728.959 accessi, 48.527 (0,23%) cadono oltre 110 metri fuori dal confine del comune a cui sono attribuiti secondo i confini Istat, e 0 non hanno un confine di riferimento. Questa collection contiene i 20.728.959 accessi georeferenziati sui 27.413.752 del rilascio del 2 novembre 2026: gli accessi privi di coordinate sono nella collection `rilasci`.
+Gli stessi indirizzi della collection indirizzi, ripartiti in 1.342 file secondo la cella H3 di risoluzione 5 che li contiene, con struttura Hive tiles/h3_cell=<cella>/<cella>.parquet. Ogni file pesa meno di un megabyte, quindi un client può leggere un comune senza scaricare il file nazionale. Il glob di accesso massivo è s3://anncsu-data/tiles/h3_cell=*/*.parquet, sull'API S3 di Cloudflare R2, dove elencare i file richiede credenziali. Ogni file è leggibile via HTTPS senza credenziali, e per sapere quali celle servono si usa l'indice comuni-h3.json, registrato come asset di metadati. Su 20.742.931 accessi, 48.269 (0,23%) cadono oltre 110 metri fuori dal confine del comune a cui sono attribuiti secondo i confini Istat, e 0 non hanno un confine di riferimento. Questa collection contiene i 20.742.931 accessi georeferenziati sui 27.427.853 del rilascio del 1 dicembre 2026: gli accessi privi di coordinate sono nella collection `rilasci`.
 
-Aggiornato al 2 novembre 2026, con 20.728.959 indirizzi. I dati si
+Aggiornato al 1 dicembre 2026, con 20.742.931 indirizzi. I dati si
 vedono sulla mappa nel [visualizzatore web](https://anncsu-open.github.io/anncsu-viewer/).
 
 > **Nota sulla visualizzazione.** Nel Portolan Browser, come in STAC Browser
 > da cui deriva, l'estensione temporale di questa collection compare come
 > "fino ad ora" senza la data di inizio in tutte le lingue dell'interfaccia
 > diverse dall'inglese. È un difetto del browser, non del catalogo:
-> l'intervallo dichiarato in `extent.temporal` inizia il 2 novembre 2026
+> l'intervallo dichiarato in `extent.temporal` inizia il 1 dicembre 2026
 > ed è aperto, e si legge per intero con l'interfaccia in inglese o nel JSON
 > tramite Source.
 
@@ -32,15 +32,15 @@ WHERE CODICE_ISTAT = '058091';
 
 | Statistica | Valore |
 |---|---|
-| Accessi totali | 20.728.959 |
-| Fuori dal confine comunale, oltre 110 m | 48.527 (0,23%) |
+| Accessi totali | 20.742.931 |
+| Fuori dal confine comunale, oltre 110 m | 48.269 (0,23%) |
 | Senza confine comunale di riferimento | 0 |
-| Comuni con almeno un accesso | 5.502 |
-| Metodo 1, rilevazione strumentale sul campo, accuratezza inferiore a 5 m | 1.721.955 (8,31%) |
-| Metodo 2, rilevazione strumentale sul campo, accuratezza pari o superiore a 5 m | 290.658 (1,40%) |
-| Metodo 3, derivazione indiretta da base dati territoriale, accuratezza stimata inferiore a 5 m | 7.118.388 (34,34%) |
-| Metodo 4, derivazione indiretta da base dati territoriale, accuratezza stimata pari o superiore a 5 m | 10.892.898 (52,55%) |
-| Metodo 5, derivazione indiretta tramite le funzioni del Portale per i Comuni | 705.060 (3,40%) |
+| Comuni con almeno un accesso | 5.511 |
+| Metodo 1, rilevazione strumentale sul campo, accuratezza inferiore a 5 m | 1.721.990 (8,30%) |
+| Metodo 2, rilevazione strumentale sul campo, accuratezza pari o superiore a 5 m | 292.772 (1,41%) |
+| Metodo 3, derivazione indiretta da base dati territoriale, accuratezza stimata inferiore a 5 m | 7.122.106 (34,34%) |
+| Metodo 4, derivazione indiretta da base dati territoriale, accuratezza stimata pari o superiore a 5 m | 10.900.305 (52,55%) |
+| Metodo 5, derivazione indiretta tramite le funzioni del Portale per i Comuni | 705.758 (3,40%) |
 
 ## Schema
 

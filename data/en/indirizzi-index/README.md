@@ -2,14 +2,14 @@
 
 The streets and access points of ANNCSU in two Parquet files sorted by comune. A client reads the rows of one comune with HTTP range requests and no server, and looks up first the street, then the house number. The format is described by a [draft STAC extension](https://github.com/anncsu-open/anncsu-viewer/blob/main/geocoding/address-index/v0.1.0/README.md) kept in this repository.
 
-The `codice_istat` column holds the `feature_id` of the `gazetteer` collection: the gazetteer finds the comune, this index finds the address. An application that always works inside a single comune can use this index alone, with the comune's code. The data comes from the ANNCSU release of 2 November 2026.
+The `codice_istat` column holds the `feature_id` of the `gazetteer` collection: the gazetteer finds the comune, this index finds the address. An application that always works inside a single comune can use this index alone, with the comune's code. The data comes from the ANNCSU release of 1 December 2026.
 
 ## Files
 
 | File | Rows | Row groups | Size |
 |---|---|---|---|
-| [`vie.parquet`](../../indirizzi-index/2026-11-02/vie.parquet) | 786,969 | 193 × 4,096 rows | 42.7 MB |
-| [`civici.parquet`](../../indirizzi-index/2026-11-02/civici.parquet) | 20,728,959 | 633 × 32,768 rows | 332.7 MB |
+| [`vie.parquet`](../../indirizzi-index/2026-12-01/vie.parquet) | 787,683 | 193 × 4,096 rows | 42.8 MB |
+| [`civici.parquet`](../../indirizzi-index/2026-12-01/civici.parquet) | 20,742,931 | 634 × 32,768 rows | 332.9 MB |
 
 The files have no geometry column. The position of a street is the `bbox` of
 its access points; the position of an access point is its `lon`, `lat` pair.
@@ -46,11 +46,11 @@ the house numbers of one of them:
 ```sql
 INSTALL httpfs; LOAD httpfs;
 SELECT street_id, name, numbers, number_min, number_max
-FROM read_parquet('https://pub-1e760dc850cb4a5aa5f8afb77713f8cd.r2.dev/indirizzi-index/2026-11-02/vie.parquet')
+FROM read_parquet('https://pub-1e760dc850cb4a5aa5f8afb77713f8cd.r2.dev/indirizzi-index/2026-12-01/vie.parquet')
 WHERE codice_istat = '057072' AND name_norm LIKE '%san giovanni%';
 
 SELECT number, suffix, lon, lat
-FROM read_parquet('https://pub-1e760dc850cb4a5aa5f8afb77713f8cd.r2.dev/indirizzi-index/2026-11-02/civici.parquet')
+FROM read_parquet('https://pub-1e760dc850cb4a5aa5f8afb77713f8cd.r2.dev/indirizzi-index/2026-12-01/civici.parquet')
 WHERE codice_istat = '057072' AND street_id = 468312
 ORDER BY number;
 ```

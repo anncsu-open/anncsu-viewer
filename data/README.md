@@ -4,7 +4,7 @@ Gli indirizzi certificati dei comuni italiani, dall'Archivio Nazionale dei
 Numeri Civici e delle Strade Urbane, convertiti in formati cloud-native e
 pubblicati come catalogo STAC secondo il profilo Portolan.
 
-Aggiornato al 2 novembre 2026, con 20.728.959 indirizzi. Il catalogo
+Aggiornato al 1 dicembre 2026, con 20.742.931 indirizzi. Il catalogo
 si può esplorare nel [Portolan Browser](https://browser.portolan-sdi.org/#/external/pub-1e760dc850cb4a5aa5f8afb77713f8cd.r2.dev/catalog.json) o in
 [Portolan Browser Italia](https://anncsu-open.github.io/portolan-browser-it/#/external/pub-1e760dc850cb4a5aa5f8afb77713f8cd.r2.dev/catalog.json), che raccoglie i cataloghi italiani
 con il tema di Designers Italia. I dati si vedono sulla mappa nel
@@ -31,15 +31,15 @@ inglese di questo catalogo è in [`en/`](./en/).
 
 | Statistica | Valore |
 |---|---|
-| Accessi totali | 20.728.959 |
-| Fuori dal confine comunale, oltre 110 m | 48.527 (0,23%) |
+| Accessi totali | 20.742.931 |
+| Fuori dal confine comunale, oltre 110 m | 48.269 (0,23%) |
 | Senza confine comunale di riferimento | 0 |
-| Comuni con almeno un accesso | 5.502 |
-| Metodo 1, rilevazione strumentale sul campo, accuratezza inferiore a 5 m | 1.721.955 (8,31%) |
-| Metodo 2, rilevazione strumentale sul campo, accuratezza pari o superiore a 5 m | 290.658 (1,40%) |
-| Metodo 3, derivazione indiretta da base dati territoriale, accuratezza stimata inferiore a 5 m | 7.118.388 (34,34%) |
-| Metodo 4, derivazione indiretta da base dati territoriale, accuratezza stimata pari o superiore a 5 m | 10.892.898 (52,55%) |
-| Metodo 5, derivazione indiretta tramite le funzioni del Portale per i Comuni | 705.060 (3,40%) |
+| Comuni con almeno un accesso | 5.511 |
+| Metodo 1, rilevazione strumentale sul campo, accuratezza inferiore a 5 m | 1.721.990 (8,30%) |
+| Metodo 2, rilevazione strumentale sul campo, accuratezza pari o superiore a 5 m | 292.772 (1,41%) |
+| Metodo 3, derivazione indiretta da base dati territoriale, accuratezza stimata inferiore a 5 m | 7.122.106 (34,34%) |
+| Metodo 4, derivazione indiretta da base dati territoriale, accuratezza stimata pari o superiore a 5 m | 10.900.305 (52,55%) |
+| Metodo 5, derivazione indiretta tramite le funzioni del Portale per i Comuni | 705.758 (3,40%) |
 
 ## Licenza
 

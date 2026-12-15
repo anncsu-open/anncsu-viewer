@@ -12,7 +12,7 @@
   ],
   "id": "indirizzi",
   "title": "Indirizzi ANNCSU, file unico",
-  "description": "Tutti gli accessi esterni censiti in ANNCSU in un unico file GeoParquet, ordinato spazialmente secondo una curva di Hilbert e corredato di colonna bbox, così che un lettore possa scartare interi gruppi di righe senza decodificare le geometrie. Adatto all'analisi sull'intero territorio nazionale. Per leggere un singolo comune conviene la collection partizionata. Su 20.728.959 accessi, 48.527 (0,23%) cadono oltre 110 metri fuori dal confine del comune a cui sono attribuiti secondo i confini Istat, e 0 non hanno un confine di riferimento. Questa collection contiene i 20.728.959 accessi georeferenziati sui 27.413.752 del rilascio del 2 novembre 2026: gli accessi privi di coordinate sono nella collection `rilasci`.",
+  "description": "Tutti gli accessi esterni censiti in ANNCSU in un unico file GeoParquet, ordinato spazialmente secondo una curva di Hilbert e corredato di colonna bbox, così che un lettore possa scartare interi gruppi di righe senza decodificare le geometrie. Adatto all'analisi sull'intero territorio nazionale. Per leggere un singolo comune conviene la collection partizionata. Su 20.742.931 accessi, 48.269 (0,23%) cadono oltre 110 metri fuori dal confine del comune a cui sono attribuiti secondo i confini Istat, e 0 non hanno un confine di riferimento. Questa collection contiene i 20.742.931 accessi georeferenziati sui 27.427.853 del rilascio del 1 dicembre 2026: gli accessi privi di coordinate sono nella collection `rilasci`.",
   "license": "CC-BY-4.0",
   "keywords": [
     "indirizzi",
@@ -66,7 +66,7 @@
     "temporal": {
       "interval": [
         [
-          "2026-11-02T00:00:00Z",
+          "2026-12-01T00:00:00Z",
           null
         ]
       ]
@@ -84,8 +84,8 @@
       "alternate": "Inglese"
     }
   ],
-  "updated": "2026-11-09T16:12:58Z",
-  "version": "2026-11-02",
+  "updated": "2026-12-15T22:37:14Z",
+  "version": "2026-12-01",
   "table:columns": [
     {
       "name": "CODICE_COMUNE",
@@ -203,7 +203,7 @@
       "description": "Punto costruito dalla pipeline a partire da longitudine e latitudine. Dichiarato in OGC:CRS84. La fonte esprime le coordinate in ETRF2000, che differisce da WGS84 per meno di un metro in Italia, quindi lo scarto è trascurabile rispetto alla precisione degli indirizzi."
     }
   ],
-  "table:row_count": 20728959,
+  "table:row_count": 20742931,
   "table:primary_geometry": "geometry",
   "assets": {
     "data": {
@@ -215,8 +215,8 @@
         "data"
       ],
       "proj:code": "OGC:CRS84",
-      "file:size": 1060383339,
-      "file:checksum": "12204a5f341039795f0a264266f6ccfe4548baf9a1c2b019d2f24d60f31178cfa53d"
+      "file:size": 1061620685,
+      "file:checksum": "12208a73d19177b0137d133cba1121f615e8570e7b56116eb495e4d3085181b85d5b"
     },
     "visual": {
       "href": "../anncsu-indirizzi.pmtiles",
@@ -226,8 +226,8 @@
       "roles": [
         "visual"
       ],
-      "file:size": 333111383,
-      "file:checksum": "122018a5bc421fe2da5ae2f7861f71b38fa28228264bcb3c1c221231756583b88503"
+      "file:size": 333420906,
+      "file:checksum": "1220023a995d2c4e78023e7efc9d89d4fbc660ac6ab86c56dc28197a30fe3b16ab8c"
     },
     "style-indirizzi": {
       "href": "./styles/indirizzi.json",
@@ -249,8 +249,8 @@
       "roles": [
         "thumbnail"
       ],
-      "file:size": 330901,
-      "file:checksum": "1220c041dec1bdf284ae2c564ccbaac996ffa67d106dd9f885266bcb3509a81ab833"
+      "file:size": 331203,
+      "file:checksum": "12206cbaa6f8e4260830dd3a48d1c77d6a6f455de41b7beb6f3c16a144b5a9a3d2b5"
     }
   },
   "links": [
@@ -275,7 +275,7 @@
     },
     {
       "rel": "derived_from",
-      "href": "../rilasci/2026-11-02/2026-11-02.json",
+      "href": "../rilasci/2026-12-01/2026-12-01.json",
       "type": "application/geo+json"
     },
     {
