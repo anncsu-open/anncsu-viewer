@@ -96,9 +96,9 @@ jobs:
       - name: Install tippecanoe
         run: sudo apt-get update -qq && sudo apt-get install -y -qq tippecanoe
 
-      # The H3 partition peaks near 10.5 GB on the national file and the
-      # runner has 16 GB. Swap on the temporary disk gives headroom as the
-      # file grows; the December 2026 runs ran out of memory at that step.
+      # A safety margin on the 16 GB runner: the December 2026 runs ran out
+      # of memory while partitioning the H3 tiles, before that step moved to
+      # DuckDB with a memory limit.
       - name: Add swap
         run: |
           sudo fallocate -l 8G /mnt/update-data.swap
