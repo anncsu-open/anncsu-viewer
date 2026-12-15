@@ -22,6 +22,7 @@ Usage:
         --with respx --with typer -- pytest scripts/test_update_data.py -v
 """
 
+import json
 import shutil
 import sys
 from datetime import datetime, timezone
@@ -906,13 +907,16 @@ class TestEnhanceParquet:
         return rows
 
 
-def _write_enhanced_parquet(path: Path, n_points: int = 300) -> None:
+def _write_enhanced_parquet(
+    path: Path, n_points: int = 300, centers: tuple = ((12.49, 41.90),)
+) -> None:
     """Write a small parquet with the full post-enhance_parquet schema.
 
     Points are clustered around Roma so they collapse into a single H3
     res-5 cell, clearing geoparquet-io's minimum rows-per-partition floor.
     Includes every column convert_to_pmtiles passes via ``include_cols`` so
-    the real tippecanoe run has something to select.
+    the real tippecanoe run has something to select. ``centers`` spreads the
+    points round several (lon, lat) centres, one H3 cell each.
     """
     import random
 
@@ -921,8 +925,8 @@ def _write_enhanced_parquet(path: Path, n_points: int = 300) -> None:
     rng = random.Random(0)
     rows = ",".join(
         f"('058091', 'Roma', 'VIA ROMA {i}', {i}, NULL, "
-        f"CAST({12.49 + rng.uniform(-0.001, 0.001)} AS DOUBLE), "
-        f"CAST({41.90 + rng.uniform(-0.001, 0.001)} AS DOUBLE), "
+        f"CAST({centers[i % len(centers)][0] + rng.uniform(-0.001, 0.001)} AS DOUBLE), "
+        f"CAST({centers[i % len(centers)][1] + rng.uniform(-0.001, 0.001)} AS DOUBLE), "
         f"CAST(NULL AS DOUBLE), false)"
         for i in range(n_points)
     )
@@ -1005,34 +1009,88 @@ class TestPartitionH3Tiles:
         ):
             assert expected in cols
 
-    def test_partitions_from_the_file_with_a_memory_limit(self, tmp_path, monkeypatch):
-        """The Table API holds the whole table in memory twice (14.4 GB peak on
-        the national file), which killed the 16 GB runner in December 2026.
-        The file-based partition streams through DuckDB with a memory limit."""
-        from geoparquet_io.core.partition import by_h3
+    CITIES = ((12.49, 41.90), (9.19, 45.46), (14.25, 40.85), (12.65, 42.38))
 
-        calls = []
-        monkeypatch.setattr(
-            by_h3,
-            "partition_by_h3",
-            lambda *args, **kwargs: calls.append((args, kwargs)),
-        )
-        monkeypatch.setattr(
-            update_data, "_run_isolated", lambda target, *args: target(*args)
-        )
-        monkeypatch.setattr(update_data, "_validate_tile_row_count", lambda *args: None)
+    def test_cells_and_rows_match_geoparquet_io(self, tmp_path, monkeypatch):
+        """Same tiles as geoparquet-io's partition, which wrote the tiles on R2:
+        same paths, and each tile holds the same rows."""
+        import duckdb
+        import geoparquet_io as gpio
+
+        parquet_path = tmp_path / "in.parquet"
+        _write_enhanced_parquet(parquet_path, n_points=600, centers=self.CITIES)
         tiles_dir = tmp_path / "tiles"
         monkeypatch.setattr(update_data, "TILES_DIR", tiles_dir)
-        parquet_path = tmp_path / "in.parquet"
+        reference = tmp_path / "reference"
+        gpio.read(str(parquet_path)).add_h3(resolution=5).partition_by_h3(
+            str(reference), resolution=5, hive=True
+        )
 
         partition_h3_tiles(parquet_path)
 
-        assert len(calls) == 1
-        args, kwargs = calls[0]
-        assert args == (str(parquet_path), str(tiles_dir))
-        assert kwargs["resolution"] == update_data.H3_RESOLUTION
-        assert kwargs["hive"] is True
-        assert kwargs["memory_limit"] == update_data.H3_MEMORY_LIMIT
+        ours = sorted(p.relative_to(tiles_dir) for p in tiles_dir.glob("**/*.parquet"))
+        theirs = sorted(p.relative_to(reference) for p in reference.glob("**/*.parquet"))
+        assert len(ours) == len(self.CITIES)
+        assert ours == theirs
+        con = duckdb.connect()
+        con.execute("SET enable_geoparquet_conversion = false")
+        for rel in ours:
+            cols = "CODICE_ISTAT, ODONIMO, CIVICO, longitude, latitude, h3_cell"
+            diff = con.execute(f"""
+                SELECT count(*) FROM (
+                    (SELECT {cols} FROM read_parquet('{tiles_dir / rel}')
+                     EXCEPT ALL SELECT {cols} FROM read_parquet('{reference / rel}'))
+                    UNION ALL
+                    (SELECT {cols} FROM read_parquet('{reference / rel}')
+                     EXCEPT ALL SELECT {cols} FROM read_parquet('{tiles_dir / rel}'))
+                )
+            """).fetchone()[0]
+            assert diff == 0, f"{rel} differs from geoparquet-io's tile"
+        con.close()
+
+    def test_each_tile_carries_its_own_bbox(self, tmp_path, monkeypatch):
+        """GeoParquet 1.1 metadata with the bbox covering, and the bbox of the
+        tile's own rows, as geoparquet-io wrote it."""
+        import duckdb
+
+        parquet_path = tmp_path / "in.parquet"
+        _write_enhanced_parquet(parquet_path, n_points=400, centers=self.CITIES)
+        tiles_dir = tmp_path / "tiles"
+        monkeypatch.setattr(update_data, "TILES_DIR", tiles_dir)
+
+        partition_h3_tiles(parquet_path)
+
+        con = duckdb.connect()
+        con.execute("SET enable_geoparquet_conversion = false")
+        for tile in tiles_dir.glob("**/*.parquet"):
+            geo = json.loads(
+                con.execute(
+                    f"SELECT decode(value) FROM parquet_kv_metadata('{tile}') "
+                    "WHERE key::VARCHAR = 'geo'"
+                ).fetchone()[0]
+            )
+            column = geo["columns"]["geometry"]
+            assert geo["version"] == "1.1.0"
+            assert column["covering"]["bbox"]["xmin"] == ["bbox", "xmin"]
+            expected = con.execute(
+                f"SELECT min(longitude), min(latitude), max(longitude), max(latitude) "
+                f"FROM read_parquet('{tile}')"
+            ).fetchone()
+            assert column["bbox"] == pytest.approx(list(expected))
+        con.close()
+
+    def test_leaves_only_the_tiles(self, tmp_path, monkeypatch):
+        """The sorted intermediate file is removed once the tiles are written."""
+        parquet_path = tmp_path / "in.parquet"
+        _write_enhanced_parquet(parquet_path, n_points=200, centers=self.CITIES)
+        tiles_dir = tmp_path / "data" / "tiles"
+        tiles_dir.parent.mkdir()
+        monkeypatch.setattr(update_data, "TILES_DIR", tiles_dir)
+
+        partition_h3_tiles(parquet_path)
+
+        assert sorted(p.name for p in tiles_dir.parent.iterdir()) == ["tiles"]
+        assert all(p.suffix == ".parquet" for p in tiles_dir.glob("**/*") if p.is_file())
 
     def test_a_failing_child_process_stops_the_run(self):
         """The partition runs in a child process so it starts with a clean

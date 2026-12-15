@@ -69,9 +69,8 @@ MARKER_FILE = OUTPUT_DIR / ".last_remote_date"
 RELEASES_DIR = OUTPUT_DIR / "rilasci"
 RELEASES_FILE = RELEASES_DIR / "releases.json"
 H3_RESOLUTION = 5
-# DuckDB's memory limit for the H3 partition. It covers DuckDB only: the
-# whole process still peaked near 10.5 GB on the national file, against
-# 14.4 GB with the Table API, which leaves room on a 16 GB runner.
+# DuckDB's memory limit for the H3 partition. The sort by cell spills to
+# disk beyond it.
 H3_MEMORY_LIMIT = "4GB"
 TAIL_SIZE = 65536
 DOWNLOAD_TIMEOUT = 600
@@ -705,26 +704,67 @@ def _run_isolated(target, *args) -> None:
 
 
 def _partition_by_h3_file(parquet_path: str, tiles_dir: str) -> None:
-    """Partition the file by H3 cell, streaming through DuckDB.
+    """Write one tile per H3 cell, with DuckDB and bounded memory.
 
-    geoparquet-io's Table API (gpio.read(...).add_h3(...).partition_by_h3)
-    holds the table in memory twice and peaked at 14.4 GB on the national
-    file, which killed the 16 GB runner. The file-based function writes the
-    same tiles: same names, columns, geo metadata and rows.
+    geoparquet-io's partition, both the Table API and the file-based one,
+    went past the 16 GB of the GitHub runner on the national file (December
+    2026). Here the cell is computed as geoparquet-io computes it, the rows go
+    to an intermediate file sorted by cell (the sort spills to disk under
+    ``H3_MEMORY_LIMIT``), and each tile is copied out of that file on its
+    own, so it can carry the GeoParquet metadata with its own bbox, as the
+    tiles on R2 do. The sorted file keeps a cell's rows in few row groups, so
+    each copy reads only those.
     """
-    from geoparquet_io.core.partition import by_h3
-
-    # hive=True is required: the frontend fetches
-    # tiles/h3_cell=<cell>/<cell>.parquet (see SearchBar.vue), and Hive
-    # output keeps the h3_cell column, matching the existing tiles.
-    by_h3.partition_by_h3(
-        parquet_path,
-        tiles_dir,
-        resolution=H3_RESOLUTION,
-        hive=True,
-        memory_limit=H3_MEMORY_LIMIT,
-        skip_analysis=True,
-    )
+    tiles = Path(tiles_dir)
+    sorted_path = tiles.parent / f".{tiles.name}-by-cell.parquet"
+    con = duckdb.connect()
+    try:
+        con.execute("INSTALL spatial; LOAD spatial;")
+        con.execute("INSTALL h3 FROM community; LOAD h3;")
+        con.execute(f"SET memory_limit='{H3_MEMORY_LIMIT}'")
+        con.execute("SET preserve_insertion_order=false")
+        # Geometry passes through as the WKB it already is, and DuckDB adds
+        # no geo block of its own next to the one written per tile.
+        con.execute("SET enable_geoparquet_conversion = false")
+        # Same cell as geoparquet-io's add_h3: the centroid of the geometry,
+        # which for these points is the point itself.
+        con.execute(f"""
+            COPY (
+                SELECT *, h3_latlng_to_cell_string(
+                    ST_Y(ST_Centroid(ST_GeomFromWKB(geometry))),
+                    ST_X(ST_Centroid(ST_GeomFromWKB(geometry))),
+                    {H3_RESOLUTION}
+                ) AS h3_cell
+                FROM read_parquet('{parquet_path}')
+                WHERE geometry IS NOT NULL
+                ORDER BY h3_cell
+            ) TO '{sorted_path}' (FORMAT PARQUET, COMPRESSION ZSTD)
+        """)
+        cells = con.execute(f"""
+            SELECT h3_cell, min(longitude), min(latitude),
+                   max(longitude), max(latitude)
+            FROM read_parquet('{sorted_path}')
+            GROUP BY h3_cell
+            ORDER BY h3_cell
+        """).fetchall()
+        for cell, xmin, ymin, xmax, ymax in cells:
+            target = tiles / f"h3_cell={cell}" / f"{cell}.parquet"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            geo = _geoparquet_metadata((xmin, ymin, xmax, ymax)).replace("'", "''")
+            con.execute(f"""
+                COPY (
+                    SELECT * FROM read_parquet('{sorted_path}')
+                    WHERE h3_cell = '{cell}'
+                ) TO '{target}' (
+                    FORMAT PARQUET,
+                    COMPRESSION ZSTD,
+                    COMPRESSION_LEVEL 15,
+                    KV_METADATA {{'geo': '{geo}'}}
+                )
+            """)
+    finally:
+        con.close()
+        sorted_path.unlink(missing_ok=True)
 
 
 def partition_h3_tiles(parquet_path: Path) -> Path:
